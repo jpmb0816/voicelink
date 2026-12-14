@@ -1,0 +1,22 @@
+[Unit]
+Description=VoiceLink Discord voice bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=voicelink
+WorkingDirectory=/opt/voicelink
+Environment=NODE_ENV=production
+EnvironmentFile=-/opt/voicelink/.env
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/voicelink/data
+
+[Install]
+WantedBy=multi-user.target

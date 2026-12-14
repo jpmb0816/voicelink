@@ -1,0 +1,241 @@
+'use strict';
+// One voice session = one bot in one guild.
+const OpusScript = require('opusscript');
+const { Mixer, FRAME } = require('./mixer');
+const tts = require('./tts');
+const stt = require('./stt');
+const { q } = require('./db');
+const PROMPT = { auto: 'Usapan sa Taglish: Kumusta, tara na, okay lang, salamat.', tl: 'Kumusta kayo, salamat po.', en: undefined };
+
+class Session {
+  constructor(bot, guildId) {
+    this.bot = bot; this.guildId = guildId;
+    this.channelId = null; this.selfMute = false; this.selfDeaf = false;
+    this.follow = null; this.lock = null; this.talker = null;
+    this.speaking = new Set(); this.uidx = new Map(); this.decoders = new Map();
+    this.queue = []; this.history = []; this.playing = null; this.ttsBusy = false;
+    this._autosave = setInterval(() => { if (this.music) this.saveState(); }, 10000); this._autosave.unref?.();
+    try { const r = q('SELECT data FROM sess_state WHERE bot_id=? AND guild_id=?').get(bot.id, guildId); if (r) { const d = JSON.parse(r.data);
+      const ok = (x) => x && typeof x.label === 'string' && (x.yt || x.text || (x.file && require('fs').existsSync(x.file)));
+      this.history = (d.history || []).filter(ok); this.musicQ = (d.musicQ || []).filter(ok); if (d.cur?.item && ok(d.cur.item)) this.musicQ.unshift({ ...d.cur.item, ss: d.cur.pos || 0 }); // resume where it stopped this.repeat = d.repeat || 'off';
+      queueMicrotask(() => { if (!this.mixer) return; if (d.vol != null) this.mixer.musicVol = d.vol; if (d.ttsVol != null) this.mixer.ttsVol = d.ttsVol; if (d.sfxVol != null) this.mixer.sfxVol = d.sfxVol; if (d.masterVol != null) this.mixer.masterVol = d.masterVol; }); } } catch {}
+    this.captions = { on: false, lang: 'auto' }; this.cap = new Map();
+    this.reconnects = 0; this.rejoining = false; this.since = null;
+    this.mixer = new Mixer((stream) => this.bot.voicePlay(this, stream));
+  }
+  idx(uid) { if (!this.uidx.has(uid)) this.uidx.set(uid, this.uidx.size + 1); return this.uidx.get(uid); }
+
+  // Control lock: one account controls at a time. Returns error string or null.
+  claim(c, force = false) {
+    if (c.rights && ![...c.rights].some((r) => r !== 'listen' && r !== 'chat')) return 'You only have listen access to this bot.';
+    if (c.discord) return null;
+    const l = this.lock;
+    if (!l || l.accountId === c.acct.id || !this.bot.hub.accountOnline(l.accountId)) {
+      this.lock = { accountId: c.acct.id, username: c.acct.username, device: c.device, since: l?.accountId === c.acct.id ? l.since : Date.now() };
+      if (!l || l.accountId !== c.acct.id) this.bot.emitRoom(this.guildId);
+      return null;
+    }
+    if (force && c.role === 'owner') { this.bot.log(`${c.acct.username} took control from ${l.username}`); this.bot.emitEvent?.('control.takeover', { guildId: this.guildId, by: c.acct.username, from: l.username }); this.lock = null; return this.claim(c); }
+    return `In use by ${l.username} (${l.device}) in ${this.where()}`;
+  }
+  release(accountId) { if (this.lock && (!accountId || this.lock.accountId === accountId)) { this.lock = null; this.talker = null; this.bot.emitRoom(this.guildId); } }
+  where() { return this.bot.where(this.guildId, this.channelId); }
+
+  async join(channelId, by) {
+    await this.bot.voiceJoin(this, channelId);
+    const moved = this.channelId && this.channelId !== channelId;
+    if (!moved && !this.since) this.since = Date.now();
+    this.channelId = channelId; this.bot.saveVoice?.(this.guildId, channelId);
+    this.bot.log(`${by} ${moved ? 'moved bot to' : 'joined'} ${this.where()}`);
+    this.bot.emitRoom(this.guildId); this.bot.emitGuilds();
+    this.bot.emitEvent?.('bot.join', { guildId: this.guildId, channelId, by });
+  }
+  leave(by) {
+    this.bot.voiceLeave(this);
+    if (by) this.bot.log(`${by} disconnected bot from ${this.where()}`);
+    this.cleanup();
+  }
+  cleanup() {
+    this.bot.saveVoice?.(this.guildId, null); this.since = null; this.rejoining = false;
+    if (this.channelId) this.bot.emitEvent?.('bot.leave', { guildId: this.guildId, channelId: this.channelId });
+    this.channelId = null; this.talker = null; this.lock = null; this.follow = null;
+    this.queue.length = 0; this.music = null; this.mixer.stopClips(); this.mixer.mic.length = 0;
+    this.cap.clear(); this.captions.on = false;
+    this.speaking.clear(); for (const d of this.decoders.values()) d.delete?.(); this.decoders.clear();
+    this.bot.emitRoom(this.guildId); this.bot.emitGuilds();
+  }
+  setSelf({ mute, deaf }, by) {
+    if (typeof mute === 'boolean') this.selfMute = mute;
+    if (typeof deaf === 'boolean') this.selfDeaf = deaf;
+    this.bot.voiceSelf(this);
+    if (this.player) this.selfMute ? this.player.pause() : this.player.unpause(); // muted = nothing is sent
+    this.bot.log(`${by} set bot ${this.selfMute ? 'muted' : 'unmuted'}, ${this.selfDeaf ? 'deafened' : 'undeafened'}`);
+    this.bot.emitRoom(this.guildId);
+  }
+
+  // Incoming Discord opus packet from a user -> mono PCM to listeners
+  onOpus(uid, packet) {
+    let d = this.decoders.get(uid);
+    if (!d) { d = new OpusScript(48000, 2); this.decoders.set(uid, d); }
+    let pcm;
+    try { pcm = d.decode(packet); } catch { return; }
+    const n = Math.min(FRAME, pcm.length / 4), out = Buffer.alloc(3 + n * 2);
+    out[0] = 1; out.writeUInt16LE(this.idx(uid), 1);
+    for (let i = 0; i < n; i++) out.writeInt16LE((pcm.readInt16LE(i * 4) + pcm.readInt16LE(i * 4 + 2)) >> 1, 3 + i * 2);
+    this.bot.hub.audio(this.bot.id, this.guildId, out);
+    if (this.captions.on) this.capPush(uid, out.subarray(3));
+  }
+  // ---- captions: buffer per speaker, flush on silence or 15 s ----
+  capPush(uid, mono48) {
+    let c = this.cap.get(uid); if (!c) { c = { parts: [], n: 0, t0: Date.now() }; this.cap.set(uid, c); }
+    c.parts.push(Buffer.from(mono48)); c.n += mono48.length / 2;
+    if (c.n >= 48000 * 15) this.capFlush(uid);
+  }
+  capFlush(uid) {
+    const c = this.cap.get(uid); this.cap.delete(uid);
+    if (!c || c.n < 48000 * 0.6) return;
+    const src = Buffer.concat(c.parts), out = Buffer.alloc(Math.floor(c.n / 3) * 2);
+    for (let i = 0, j = 0; j < out.length; i += 6, j += 2) out.writeInt16LE(((src.readInt16LE(i) + src.readInt16LE(i + 2) + src.readInt16LE(i + 4)) / 3) | 0, j);
+    const lang = this.captions.lang, cid = this.channelId;
+    stt.transcribe(out, { lang: lang === 'auto' ? null : lang, prompt: PROMPT[lang] }, (r) => { if (r?.text) this.addCaption(uid, r.text, r.lang, c.t0, cid); });
+  }
+  addCaption(uid, text, lang, ts = Date.now(), cid = this.channelId) {
+    const c = { uid, name: this.bot.memberName(this.guildId, uid), text: text.slice(0, 1000), lang: lang || '', ts };
+    q('INSERT INTO transcripts(bot_id,guild_id,channel_id,user_id,name,text,lang,ts) VALUES(?,?,?,?,?,?,?,?)').run(this.bot.id, this.guildId, cid || '', uid, c.name, c.text, c.lang, ts);
+    this.bot.hub.toGuild(this.bot.id, this.guildId, { t: 'caption', c });
+    this.bot.emitEvent?.('caption', { guildId: this.guildId, channelId: cid, userId: uid, name: c.name, text: c.text });
+  }
+  setCaptions({ on, lang }, by) {
+    const was = this.captions.on;
+    if (typeof on === 'boolean') this.captions.on = on;
+    if (['auto', 'en', 'tl'].includes(lang)) this.captions.lang = lang;
+    if (!this.captions.on) this.cap.clear();
+    if (this.captions.on && !was && this.channelId) this.bot.sendChat(this.guildId, 'Live captions are on in this voice room. Speech here is being transcribed.').catch(() => {});
+    this.bot.log(`${by} turned captions ${this.captions.on ? 'on (' + this.captions.lang + ')' : 'off'}`);
+    this.bot.emitRoom(this.guildId);
+  }
+  setSpeaking(uid, on) {
+    if (!on && this.cap.has(uid)) this.capFlush(uid);
+    if (on === this.speaking.has(uid)) return;
+    on ? this.speaking.add(uid) : this.speaking.delete(uid); this.mixer.talk = [...this.speaking].some((u) => u !== this.bot.client?.user?.id && !this.bot.client?.users.cache.get(u)?.bot);
+    this.bot.hub.toGuild(this.bot.id, this.guildId, { t: 'speaking', id: uid, on });
+  }
+
+  pushMic(c, int16) {
+    if (!this.channelId || this.selfMute) return;
+    if (this.talker !== c.id) {
+      if (this.claim(c)) return;
+      this.talker = c.id; this.bot.emitRoom(this.guildId);
+    }
+    this.mixer.pushMic(int16);
+  }
+
+  enqueue(item) {
+    if (this.queue.length >= 20) throw new Error('Queue is full (20).');
+    item.id = Math.random().toString(36).slice(2, 9);
+    if (item.yt) return item.add ? this.addMusic(item) : this.playMusic(item); // music plays in the background
+    if (this.playing) { this.playing.cancel = true; this.playing = null; this.curClip = null; this.ttsBusy = false; } // one at a time: new audio takes over at once
+    this.queue.length = 0; this.mixer.stopClips(true);
+    this.queue.push(item); this.emitQueue(); this.drain();
+  }
+  async drain() {
+    if (this.ttsBusy || !this.queue.length || !this.channelId) return;
+    this.ttsBusy = true;
+    const item = this.queue.shift(); this.playing = item; this.emitQueue();
+    try {
+      let input = item.file;
+      if (item.text) input = (await tts.synth(item.text, item)).stream;
+      if (item.cancel) { input?.destroy?.(); throw 0; }
+      const ss = item.ss || 0; delete item.ss;
+      const pr = this.mixer.playClip(input, { label: item.label, tts: !!item.text, ss }); this.curClip = this.mixer.clips[this.mixer.clips.length - 1];
+      const clip = await pr; this.emitQueue(); // duration now known
+      await new Promise((r) => { const t = setInterval(() => { if (item.cancel || !this.mixer.clips.includes(clip)) { clearInterval(t); r(); } }, 40); });
+      this.remember(item); this.history.length = Math.min(this.history.length, this.lim('hist'));
+    } catch (e) { if (e) this.bot.log(`Audio error: ${e.message}`); }
+    if (this.playing !== item) return; // replaced by newer audio, which now owns the player
+    const again = this.fxLoop && !item.cancel && !item.text && !this.queue.length && this.channelId; this.curClip = null;
+    this.playing = null; this.ttsBusy = false; if (again) { const { id, cancel, ...c } = item; this.queue.push(c); } this.emitQueue(); this.drain();
+  }
+  stopAudio(by, all) { if (this.playing) this.playing.cancel = true; this.queue.length = 0; if (all) { this.music = null; this.musicQ = []; } this.mixer.stopClips(!all); this.bot.log(`${by} stopped audio`); this.emitQueue(); }
+  skip() { this.mixer.stopClips(true); }
+  playMusic(item, ss = 0) {
+    if (!item.yt && item.sq) { // Spotify track: find it on YouTube first
+      this.mixer.stopMusic(); this.music = item; this.emitQueue();
+      require('./music').search(item.sq).then((r) => { if (this.music !== item) return; this.music = null;
+        if (!r[0]) { this.bot.log(`Not found on YouTube: ${item.label}`); const n = (this.musicQ || []).shift(); return n ? this.playMusic(n) : this.emitQueue(); }
+        item.yt = r[0].id; item.dur = r[0].dur || item.dur; this.playMusic(item, ss); }).catch(() => { if (this.music === item) { this.music = null; this.emitQueue(); } });
+      return;
+    }
+    ss = ss || item.ss || 0; delete item.ss; const same = this.music?.yt === item.yt;
+    this.mixer.stopMusic(); this.music = item; this.musicPaused = false;
+    if (!same) { this.remember(item); this.history.length = Math.min(this.history.length, this.lim('hist')); }
+    const end = () => { if (this.music !== item) return; this.music = null; const Q = this.musicQ = this.musicQ || [];
+      if (this.repeat === 'one') return this.playMusic(item);
+      if (this.repeat === 'all') Q.push(item);
+      const n = Q.shift(); if (n) this.playMusic(n); else this.emitQueue(); };
+    this.mixer.playClip(require('./music').stream(item.yt), { label: item.label, music: true, max: 10800, ss }).then((clip) => { // wait until it has actually played out, not just finished loading
+      const t = setInterval(() => { if (this.music !== item || !this.mixer.clips.includes(clip)) { clearInterval(t); end(); } }, 100); }, end); this.emitQueue();
+    const nx = this.musicQ?.[0]; if (nx) { if (nx.yt) require('./music').ensure(nx.yt); else if (nx.sq) require('./music').search(nx.sq).then((r) => { if (r[0] && !nx.yt) { nx.yt = r[0].id; nx.dur = r[0].dur || nx.dur; require('./music').ensure(nx.yt); } }).catch(() => {}); }
+  }
+  fxCtl(m) {
+    const c = this.curClip, it = this.playing;
+    if (m.do === 'pause' && c) { c.paused = !c.paused; if (!c.paused) { c.out?.isPaused() && c.out.resume(); this.mixer.kick(); } } // wake the mixer on resume
+    else if (m.do === 'restart' && it) { const { id, cancel, ...x } = it; this.enqueue(x); return; }
+    else if ((m.do === 'seek' || m.do === 'jump') && it) { const d = c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 120, p = (c?.played || 0) * 0.02;
+      const t = Math.max(0, Math.min(d - 0.2, m.do === 'seek' ? Number(m.v) || 0 : p + (Number(m.v) || 0))); const { id, cancel, ...x } = it; x.ss = Math.round(t * 10) / 10; this.enqueue(x); return; }
+    else if (m.do === 'loop') this.fxLoop = !this.fxLoop;
+    this.emitQueue();
+  }
+  fxState() { const c = this.curClip, it = this.playing; if (!it) return { loop: !!this.fxLoop };
+    return { label: it.label, kind: it.text ? 'tts' : 'sound', paused: !!c?.paused, pos: (c?.played || 0) * 0.02, dur: c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 0, loop: !!this.fxLoop }; }
+  async addYTPlaylist(list, add) {
+    const pl = await require('./music').playlist(list), items = pl.items; if (!items.length) throw new Error('That playlist is empty or private.'); this.musicQ = this.musicQ || [];
+    if (add && this.music) { this.musicQ.push(...items.slice(0, Math.max(0, this.lim('queue') - this.musicQ.length))); this.emitQueue(); }
+    else { this.musicQ = items.slice(1).concat(this.musicQ).slice(0, this.lim('queue')); this.music = null; this.playMusic(items[0]); }
+    return { name: pl.name, count: items.length };
+  }
+  async addSpotify(url, add) {
+    const sp = await require('./spotify').resolve(url), items = sp.tracks.map((t) => ({ sq: `${t.artist} - ${t.title}`, label: t.artist ? `${t.title} — ${t.artist}` : t.title, dur: t.dur }));
+    if (!items.length) throw new Error('No songs in that link.'); this.musicQ = this.musicQ || [];
+    if (add && this.music) { this.musicQ.push(...items.slice(0, Math.max(0, this.lim('queue') - this.musicQ.length))); this.emitQueue(); }
+    else { this.musicQ = items.slice(1).concat(this.musicQ).slice(0, this.lim('queue')); this.music = null; this.playMusic(items[0]); }
+    return { name: sp.name, count: items.length };
+  }
+  musicPos() { const c = this.mixer.musicClip(); return (c?.played || 0) * 0.02; }
+  stopMusic() { this.music = null; this.musicQ = []; this.mixer.stopMusic(); this.emitQueue(); }
+  addMusic(item) { if (item.yt) require('./music').ensure(item.yt); if (!this.music) return this.playMusic(item); this.musicQ = this.musicQ || []; if (this.musicQ.length >= this.lim('queue')) throw new Error(`Music queue is full (${this.lim('queue')}).`); this.musicQ.push(item); this.emitQueue(); }
+  musicCtl(m) {
+    const c = this.mixer.musicClip(), Q = this.musicQ = this.musicQ || [], M = this.music;
+    const seek = (t) => { if (!M) return; const d = M.dur || 10800; this.playMusic(M, Math.max(0, Math.min(d - 1, t | 0))); };
+    if (m.do === 'pause' && c) { c.paused = this.musicPaused = !c.paused; if (!c.paused) { c.out?.isPaused() && c.out.resume(); this.mixer.kick(); } }
+    else if (m.do === 'next') { if (Q.length) { const n = Q.shift(); if (this.repeat === 'all' && M) Q.push(M); this.music = null; this.playMusic(n); return; } this.stopMusic(); return; }
+    else if (m.do === 'prev') { if (!M) return; const p = this.history.find((x) => x.yt && x !== M);
+      if (this.musicPos() > 4 || !p) return seek(0); Q.unshift(M); this.music = null; this.playMusic(p); return; }
+    else if (m.do === 'seek') return seek(Number(m.v) || 0);
+    else if (m.do === 'jump') return seek(this.musicPos() + (Number(m.v) || 0));
+    else if (m.do === 'repeat') this.repeat = { off: 'all', all: 'one', one: 'off' }[this.repeat || 'off'];
+    else if (m.do === 'shuffle') { for (let i = Q.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [Q[i], Q[j]] = [Q[j], Q[i]]; } }
+    else if (m.do === 'vol') this.mixer.musicVol = Math.max(0, Math.min(1.5, Number(m.v) || 0));
+    else if (m.do === 'remove') Q.splice(Number(m.i), 1);
+    else if (m.do === 'clear') Q.length = 0;
+    this.emitQueue();
+  }
+  musicState() { if (!this.music) return null; const c = this.mixer.musicClip(); return { label: this.music.label, yt: this.music.yt, repeat: this.repeat || 'off', dur: this.music.dur || 0, pos: (c?.played || 0) * 0.02, paused: !!c?.paused, vol: this.mixer.musicVol, queue: (this.musicQ || []).map((x) => x.label) }; }
+  lim(k) { const st = this.bot.settings || {}; return k === 'hist' ? Number(st.histLimit) || 15 : Number(st.queueLimit) || 100; }
+  saveState() { clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 1000); }
+  saveNow() { clearTimeout(this._sv); { const clean = (x) => { const { id, cancel, add, ...c } = x; return c; };
+    try { q('INSERT INTO sess_state(bot_id,guild_id,data) VALUES(?,?,?) ON CONFLICT(bot_id,guild_id) DO UPDATE SET data=excluded.data').run(this.bot.id, this.guildId,
+      JSON.stringify({ cur: this.music && this.bot.settings?.resumeMusic !== false ? { item: clean(this.music), pos: Math.floor(this.musicPos()) } : null, history: this.history.map(clean), musicQ: (this.musicQ || []).map(clean), repeat: this.repeat || 'off', vol: this.mixer?.musicVol, ttsVol: this.mixer?.ttsVol, sfxVol: this.mixer?.sfxVol, masterVol: this.mixer?.masterVol })); } catch (e) { console.error('save state', e.message); } } }
+  emitQueue() { this.saveState(); this.bot.hub.toGuild(this.bot.id, this.guildId, { t: 'queue', playing: this.playing && this.playing.label, items: this.queue.map((q) => q.label), history: this.hist(), music: this.musicState(), vols: this.vols(), fx: this.fxState() }); }
+  vols() { return { tts: this.mixer?.ttsVol ?? 1, sfx: this.mixer?.sfxVol ?? 1, master: this.mixer?.masterVol ?? 1 }; }
+  remember(item) { const k = (x) => x.yt || x.file || x.text; this.history = this.history.filter((x) => k(x) !== k(item)); this.history.unshift(item); }
+  hist() { return this.history.map((h) => ({ label: h.label, tts: !!h.text, text: h.text || undefined, kind: h.yt ? 'music' : h.text ? 'tts' : 'sound' })); }
+  replay(i) { const h = this.history[i]; if (!h) throw new Error('Not in history.'); const { id, cancel, add, ...c } = h; this.enqueue(c); return h; }
+  state() {
+    return { channelId: this.channelId, selfMute: this.selfMute, selfDeaf: this.selfDeaf, follow: this.follow,
+      lock: this.lock && { username: this.lock.username, device: this.lock.device, accountId: this.lock.accountId },
+      rejoining: this.rejoining, captions: this.captions, stt: stt.status(), talking: !!this.talker, speaking: [...this.speaking], playing: this.playing && this.playing.label, queue: this.queue.map((q) => q.label), history: this.hist(), music: this.musicState(), vols: this.vols(), fx: this.fxState() };
+  }
+  destroy() { this.leave(); this.mixer.destroy(); }
+}
+module.exports = { Session };

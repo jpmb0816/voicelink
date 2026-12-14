@@ -1,0 +1,50 @@
+'use strict';
+// DEMO=1 only: fake Discord data for UI testing/screenshots.
+const { Bot } = require('./bot');
+const av = (n) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="hsl(${n * 47 % 360} 55% 45%)"/><text x="32" y="41" font-size="26" font-family="sans-serif" fill="#fff" text-anchor="middle">${'ABCDEFGHJKLMNP'[n % 14]}</text></svg>`)}`;
+const people = ['Migs', 'Bea', 'Jao', 'Kat', 'Paolo', 'Rina', 'Enzo', 'Trish'].map((name, i) => ({ id: '10000000000000000' + i, name, avatar: av(i + 1), bot: false }));
+const G = [
+  { id: '901', name: 'Barkada HQ', channels: [['c1', 'Lobby', 'Voice'], ['c2', 'Gaming', 'Voice'], ['c3', 'Chill Kwentuhan', 'Voice'], ['c4', 'Stage Night', 'Events', true], ['c5', 'Staff Only', 'Private', false, false]] },
+  { id: '902', name: 'Dev Squad PH', channels: [['d1', 'Standup', 'Work'], ['d2', 'Pairing', 'Work']] },
+];
+const LINES = ['Tara, start na natin yung game.', 'Wait lang, nag-loload pa ako.', 'Sino may extra na healing potion?', 'Okay guys, push tayo sa mid.', 'GG! Ang galing nung last round.', 'Brb, kukuha lang ako ng tubig.'];
+class DemoBot extends Bot {
+  start() {
+    this.where2 = { c2: [0, 1, 2, 3, 4], c3: [5, 6], d1: [7] };
+    this.flags = { 1: { sm: true }, 3: { st: true, cam: true }, 4: { mm: true }, 6: { sd: true, sm: true } };
+    this.chat = [['Bea', 'Tara laro tayo mamaya?'], ['Jao', 'G! Sino pa sasama?'], ['Migs', 'I\'ll join after dinner, around 9pm'], ['Kat', 'Bot, pa-play naman ng intro sound haha']]
+      .map(([n, c], i) => ({ id: 'm' + i, author: people.find((p) => p.name === n), content: c, ts: Date.now() - (5 - i) * 6e4, files: [] }));
+    this.owners = new Set();
+    this.setStatus('online');
+    this.timer = setInterval(() => { for (const s of this.sessions.values()) if (s.channelId) { const ids = this.where2[s.channelId] || []; const id = people[ids[Math.random() * ids.length | 0]]?.id; if (id) { s.setSpeaking(id, true); setTimeout(() => s.setSpeaking(id, false), 900); if (s.captions.on && Math.random() < 0.5) s.addCaption(id, LINES[Math.random() * LINES.length | 0], 'tl'); } } }, 1500);
+  }
+  stop(silent) { clearInterval(this.timer); for (const s of this.sessions.values()) s.destroy(); this.sessions.clear(); if (!silent) this.setStatus('offline'); }
+  info() { return { id: this.id, name: this.name, status: this.status, error: null, warn: null, tag: 'BarkadaBot#0420', settings: this.settings, avatar: av(9) }; }
+  memberName(gid, uid) { return people.find((p) => p.id === uid)?.name || 'Unknown'; }
+  humansIn(gid, cid) { return (this.where2[cid] || []).length; }
+  health() { return { gateway: 42 + (Math.random() * 8 | 0), sessions: [...this.sessions.values()].filter((s) => s.channelId).map((s) => ({ where: s.where(), ping: 18 + (Math.random() * 6 | 0), reconnects: s.reconnects, rejoining: false, listeners: this.hub.listeners(this.id, s.guildId), since: s.since })) }; }
+  hasGuild(gid) { return G.some((g) => g.id === gid); }
+  roles() { return [{ id: '700000000000000001', name: 'Moderator' }, { id: '700000000000000002', name: 'DJ' }]; }
+  guilds() { return G.map((g) => { const s = this.sessions.get(g.id), ch = g.channels.find((c) => c[0] === s?.channelId); return { id: g.id, name: g.name, icon: null, channelId: s?.channelId || null, channelName: ch?.[1] || null, lock: s?.lock?.username || null }; }); }
+  where(gid, cid) { const g = G.find((x) => x.id === gid); return `${g?.name} / ${g?.channels.find((c) => c[0] === cid)?.[1] || 'room'}`; }
+  room(gid) {
+    const g = G.find((x) => x.id === gid), s = this.sess(gid);
+    const channels = g.channels.map(([id, name, cat, stage, can = true]) => {
+      const members = (this.where2[id] || []).map((i) => ({ ...people[i], idx: s.idx(people[i].id), sm: false, sd: false, mm: false, md: false, st: false, cam: false, ...this.flags[i], speaking: s.speaking.has(people[i].id) }));
+      if (s.channelId === id) members.push({ id: 'bot', idx: 0, name: this.name, avatar: av(9), bot: true, me: true, sm: s.selfMute, sd: s.selfDeaf, mm: false, md: false, st: false, cam: false, speaking: s.talker != null });
+      return { id, name, cat, stage: !!stage, can, limit: 0, members };
+    });
+    return { guild: { id: g.id, name: g.name }, ...s.state(), channels, perms: { mute: true, deafen: true, move: true, nick: true }, nick: '', meId: 'bot' };
+  }
+  vchan(gid, cid) { if (!G.find((g) => g.id === gid)?.channels.some((c) => c[0] === cid && c[4] !== false)) throw new Error('Voice channel not found.'); }
+  async voiceJoin(s, cid) { this.vchan(s.guildId, cid); }
+  voiceLeave() {}
+  voiceSelf() {}
+  voicePlay(s, stream) { const t = setInterval(() => { if (stream.destroyed) return clearInterval(t); if (stream.read() === null && !s.mixer.has()) { clearInterval(t); s.mixer.endStream(); } }, 20); }
+  async chatHistory() { return this.chat; }
+  async sendChat(gid, text, by) { const m = { id: 'm' + Date.now(), author: { id: 'bot', name: this.name, avatar: av(9), bot: true }, content: text, ts: Date.now(), files: [] }; this.chat.push(m); this.hub.toGuild(this.id, gid, { t: 'chat', m }); if (by) this.log(`${by} sent a chat message`); }
+  async memberAction(gid, uid, action, value, by) { const i = people.findIndex((p) => p.id === uid); if (i < 0) throw new Error('Member not found.'); this.flags[i] = this.flags[i] || {}; if (action === 'mute') this.flags[i].mm = !!value; else if (action === 'deafen') this.flags[i].md = !!value; else if (action === 'kick' || action === 'move') { for (const k in this.where2) this.where2[k] = this.where2[k].filter((x) => x !== i); if (action === 'move') (this.where2[value] = this.where2[value] || []).push(i); } this.log(`${by}: ${action} ${people[i].name}`); this.emitRoom(gid); }
+  async setNick(gid, nick, by) { this.log(`${by} set nickname to "${nick || '(none)'}"`); }
+  permList(gid) { return require('./db').q('SELECT type,target FROM cmd_perms WHERE bot_id=? AND guild_id=?').all(this.id, gid).map((r) => ({ ...r, name: r.type === 'role' ? this.roles().find((x) => x.id === r.target)?.name : null })); }
+}
+module.exports = { DemoBot };

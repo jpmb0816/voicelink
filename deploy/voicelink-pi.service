@@ -1,0 +1,15 @@
+[Unit]
+Description=VoiceLink Discord voice bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jpmb0816
+WorkingDirectory=/home/jpmb0816/programming/voicelink
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

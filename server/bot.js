@@ -1,0 +1,289 @@
+'use strict';
+const { Client, GatewayIntentBits: I, PermissionFlagsBits: P, ChannelType, SlashCommandBuilder, MessageFlags, ActionRowBuilder, StringSelectMenuBuilder } = require('discord.js');
+const V = require('@discordjs/voice');
+const { Session } = require('./session');
+const { q } = require('./db');
+const integ = require('./integrations');
+const audit = require('./audit');
+
+const CMD = new SlashCommandBuilder().setName('vl').setDescription('VoiceLink bot control')
+  .addSubcommand((s) => s.setName('join').setDescription('Join a voice channel (default: yours)').addChannelOption((o) => o.setName('channel').setDescription('Voice channel').addChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice)))
+  .addSubcommand((s) => s.setName('move').setDescription('Move bot to a channel').addChannelOption((o) => o.setName('channel').setDescription('Voice channel').setRequired(true).addChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice)))
+  .addSubcommand((s) => s.setName('leave').setDescription('Disconnect the bot'))
+  .addSubcommand((s) => s.setName('mute').setDescription('Toggle bot self mute'))
+  .addSubcommand((s) => s.setName('deafen').setDescription('Toggle bot self deafen'))
+  .addSubcommand((s) => s.setName('tts').setDescription('Speak text').addStringOption((o) => o.setName('text').setDescription('Text').setRequired(true).setMaxLength(500))
+    .addStringOption((o) => o.setName('lang').setDescription('Language').addChoices({ name: 'Auto', value: 'auto' }, { name: 'English', value: 'en' }, { name: 'Tagalog', value: 'tl' }, { name: 'Taglish', value: 'taglish' })))
+  .addSubcommand((s) => s.setName('stop').setDescription('Stop TTS / sounds'))
+  .addSubcommand((s) => s.setName('music').setDescription('Search YouTube music and pick a song').addStringOption((o) => o.setName('query').setDescription('Song or artist').setRequired(true).setMaxLength(100)))
+  .addSubcommand((s) => s.setName('skip').setDescription('Skip to the next song'))
+  .addSubcommand((s) => s.setName('pause').setDescription('Pause or resume the music'))
+  .addSubcommand((s) => s.setName('replay').setDescription('Replay a recent phrase or sound').addIntegerOption((o) => o.setName('n').setDescription('1 = most recent').setMinValue(1).setMaxValue(15)))
+  .addSubcommand((s) => s.setName('follow').setDescription('Follow a user between channels (empty = stop)').addUserOption((o) => o.setName('user').setDescription('User')))
+  .addSubcommand((s) => s.setName('allow').setDescription('Allow a user or role to use /vl').addMentionableOption((o) => o.setName('target').setDescription('User or role').setRequired(true)))
+  .addSubcommand((s) => s.setName('deny').setDescription('Remove a user or role').addMentionableOption((o) => o.setName('target').setDescription('User or role').setRequired(true)))
+  .addSubcommand((s) => s.setName('perms').setDescription('List who can use /vl'))
+  .toJSON();
+
+class Bot {
+  constructor(row, hub) {
+    this.id = row.id; this.ownerId = row.owner_id; this.name = row.name; this.token = row.token;
+    this.hub = hub; this.sessions = new Map(); this.logs = []; this.status = 'offline'; this.error = null;
+    this.owners = new Set(); this.warn = null; this._t = new Map();
+    try { this.settings = JSON.parse(row.settings || '{}'); } catch { this.settings = {}; }
+  }
+  emitEvent(event, data) { try { integ.emit(this, event, data); } catch {} }
+  sess(gid) { if (!this.sessions.has(gid)) this.sessions.set(gid, new Session(this, gid)); return this.sessions.get(gid); }
+  log(text, meta) { try { audit.write(this.id, text, meta); } catch {} const e = { ts: Date.now(), text }; this.logs.push(e); if (this.logs.length > 200) this.logs.shift(); this.hub.toBot(this.id, { t: 'log', e }); }
+  setStatus(s, err = null) { this.status = s; this.error = err; this.hub.toBot(this.id, { t: 'bot', info: this.info() }); }
+  info() {
+    const u = this.client?.user;
+    return { id: this.id, name: this.name, status: this.status, error: this.error, warn: this.warn, tag: u?.tag, appId: u?.id, settings: this.settings, avatar: u?.displayAvatarURL({ size: 64 }) };
+  }
+
+  async start(content = true) {
+    this.stop(true); if (content) this.warn = null; this.setStatus('connecting');
+    const intents = [I.Guilds, I.GuildVoiceStates, I.GuildMessages]; if (content) intents.push(I.MessageContent);
+    const c = this.client = new Client({ intents });
+    c.on('clientReady', async () => {
+      this.setStatus('online');
+      try { const app = await c.application.fetch(); this.owners = new Set(app.owner?.members ? [...app.owner.members.keys()] : [app.owner?.id]); } catch {}
+      for (const g of c.guilds.cache.values()) g.commands.set([CMD]).catch(() => {});
+      this.emitGuilds();
+      if (this.settings.autoRejoin !== false) for (const [gid, cid] of Object.entries(this.settings.voice || {})) if (c.guilds.cache.get(gid)?.channels.cache.has(cid) && !this.sessions.get(gid)?.channelId) audit.als.run({ source: 'system', actor: 'auto-rejoin' }, () => this.sess(gid).join(cid, 'Auto-rejoin after restart')).catch((e) => this.log(`Auto-rejoin failed: ${e.message}`));
+    });
+    c.on('guildCreate', (g) => { g.commands.set([CMD]).catch(() => {}); this.emitGuilds(); });
+    c.on('guildDelete', (g) => { this.sessions.get(g.id)?.cleanup(); this.emitGuilds(); });
+    c.on('voiceStateUpdate', (o, n) => this.onVoice(o, n));
+    c.on('channelUpdate', (o, n) => n.guild && this.emitRoom(n.guild.id));
+    c.on('messageCreate', (m) => { if (m.guild) this.hub.toChatWatchers(this, m.guild.id, m.channelId, () => ({ t: 'chat', m: this.msg(m) })); }); // only sent to panels that have this chat open
+    c.on('interactionCreate', (i) => i.isStringSelectMenu() && i.customId === 'vlyt' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music' }, () => this.onPick(i)).catch((e) => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
+    c.on('interactionCreate', (i) => i.isChatInputCommand() && i.commandName === 'vl' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.' + i.options.getSubcommand(false) }, () => this.onCommand(i)).catch((e) => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
+    c.on('error', (e) => this.log(`Client error: ${e.message}`));
+    try { await c.login(this.token); }
+    catch (e) {
+      if (content && /disallowed intents/i.test(e.message)) { this.warn = 'Message Content intent is off: chat text from others will be empty. Enable it in the Developer Portal.'; return this.start(false); }
+      this.setStatus('error', /token/i.test(e.message) ? 'Invalid bot token.' : e.message);
+    }
+  }
+  stop(silent) {
+    this.stopping = true;
+    for (const s of this.sessions.values()) s.destroy();
+    this.stopping = false;
+    this.sessions.clear(); this.client?.destroy(); this.client = null;
+    if (!silent) this.setStatus('offline');
+  }
+
+  // ---- data ----
+  guilds() {
+    return [...(this.client?.guilds.cache.values() || [])].map((g) => {
+      const s = this.sessions.get(g.id);
+      return { id: g.id, name: g.name, icon: g.iconURL({ size: 64 }), channelId: s?.channelId || null, channelName: s?.channelId ? g.channels.cache.get(s.channelId)?.name : null, lock: s?.lock?.username || null };
+    });
+  }
+  memberName(gid, uid) { const g = this.client?.guilds.cache.get(gid); return g?.members.cache.get(uid)?.displayName || this.client?.users.cache.get(uid)?.username || 'Unknown'; }
+  humansIn(gid, cid) { const c = this.client?.guilds.cache.get(gid)?.channels.cache.get(cid); return c ? c.members.filter((m) => !m.user.bot).size : 0; }
+  hasGuild(gid) { return !!this.client?.guilds.cache.has(gid); }
+  roles(gid) { const g = this.client.guilds.cache.get(gid); return [...g.roles.cache.values()].filter((r) => r.id !== g.id).map((r) => ({ id: r.id, name: r.name })); }
+  where(gid, cid) { const g = this.client?.guilds.cache.get(gid); return `${g?.name || 'server'} / ${g?.channels.cache.get(cid)?.name || 'room'}`; }
+  room(gid) {
+    const g = this.client?.guilds.cache.get(gid); if (!g) return null;
+    const me = g.members.me, s = this.sess(gid);
+    const channels = [...g.channels.cache.values()].filter((c) => c.isVoiceBased()).sort((a, b) => (a.parent?.position ?? -1) - (b.parent?.position ?? -1) || a.position - b.position)
+      .map((c) => { const p = c.permissionsFor(me); return { id: c.id, name: c.name, cat: c.parent?.name || '', stage: c.type === ChannelType.GuildStageVoice, can: !!p?.has([P.ViewChannel, P.Connect, P.Speak]), limit: c.userLimit, members: [...c.members.values()].map((m) => this.member(m, s)) }; })
+      .filter((c) => c.can || c.members.length);
+    const p = me?.permissions;
+    return { guild: { id: g.id, name: g.name }, ...s.state(), channels, perms: { mute: !!p?.has(P.MuteMembers), deafen: !!p?.has(P.DeafenMembers), move: !!p?.has(P.MoveMembers), nick: !!p?.has(P.ChangeNickname) }, nick: me?.nickname || '', meId: me?.id };
+  }
+  member(m, s) {
+    const v = m.voice;
+    return { id: m.id, idx: s.idx(m.id), name: m.displayName, avatar: m.displayAvatarURL({ size: 64 }), bot: m.user.bot, me: m.id === this.client.user.id,
+      sm: !!v.selfMute, sd: !!v.selfDeaf, mm: !!v.serverMute, md: !!v.serverDeaf, st: !!v.streaming, cam: !!v.selfVideo, speaking: s.speaking.has(m.id) };
+  }
+  msg(m) { return { id: m.id, author: { id: m.author.id, name: m.member?.displayName || m.author.username, avatar: m.author.displayAvatarURL({ size: 64 }), bot: m.author.bot }, ch: m.channelId, content: m.content, ping: m.mentions.users.has(this.client.user.id) || m.mentions.everyone, men: this.menMap(m), replyName: m.mentions.repliedUser ? (m.guild.members.cache.get(m.mentions.repliedUser.id)?.displayName || m.mentions.repliedUser.username) : null, replyTo: m.reference?.messageId || null, ts: m.createdTimestamp, files: [...m.attachments.values()].map((a) => ({ name: a.name, url: a.url })) }; }
+  vchan(gid, cid) { const c = this.client?.guilds.cache.get(gid)?.channels.cache.get(cid); if (!c?.isVoiceBased()) throw new Error('Voice channel not found.'); return c; }
+  menMap(m) { const u = {}, r = {}, c = {};
+    for (const x of m.mentions.users.values()) u[x.id] = m.guild.members.cache.get(x.id)?.displayName || x.globalName || x.username;
+    for (const x of m.mentions.roles.values()) r[x.id] = { n: x.name, c: x.hexColor === '#000000' ? null : x.hexColor };
+    for (const id of (m.content.match(/<#(\d+)>/g) || []).map((s) => s.slice(2, -1))) c[id] = m.guild.channels.cache.get(id)?.name || 'unknown';
+    return { u, r, c }; }
+  chatMembers(gid) { const g = this.client?.guilds.cache.get(gid); if (!g) return [];
+    return [...g.members.cache.values()].filter((x) => !x.user.bot || x.id === this.client.user.id).slice(0, 500).map((x) => ({ id: x.id, n: x.displayName, u: x.user.username, av: x.displayAvatarURL({ size: 32 }) })); }
+  tchan(gid, cid) { const g = this.client?.guilds.cache.get(gid), c = g?.channels.cache.get(cid); const p = c && g.members.me && c.permissionsFor(g.members.me);
+    if (!c?.isTextBased() || !p?.has(P.ViewChannel) || !p.has(P.ReadMessageHistory)) throw new Error('Cannot read that channel.'); return c; }
+  textChannels(gid) { const g = this.client?.guilds.cache.get(gid), me = g?.members.me; if (!g || !me) return [];
+    return [...g.channels.cache.values()].filter((c) => (c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement) && c.permissionsFor(me)?.has(P.ViewChannel))
+      .sort((a, b) => (a.parent?.rawPosition ?? -1) - (b.parent?.rawPosition ?? -1) || a.rawPosition - b.rawPosition)
+      .map((c) => ({ id: c.id, name: c.name, cat: c.parent?.name || '', send: c.permissionsFor(me).has(P.SendMessages) })); }
+  async chatHistory(gid, ch) { const s = this.sessions.get(gid); if (!ch && !s?.channelId) return []; const c = ch ? this.tchan(gid, ch) : this.vchan(gid, s.channelId); const ms = await c.messages.fetch({ limit: 50 }); return [...ms.values()].reverse().map((m) => this.msg(m)); }
+  async onPick(i) {
+    if (!i.guild || !this.allowed(i)) return i.reply({ content: 'You are not allowed to use this bot.', flags: MessageFlags.Ephemeral });
+    const s = this.sess(i.guildId), v = this._yt?.get(i.user.id)?.[Number(i.values[0])];
+    if (!v) return i.update({ content: 'Search expired. Run /vl music again.', components: [] });
+    if (!s.channelId) return i.update({ content: 'Bot is not in a voice channel.', components: [] });
+    const had = !!s.music; s.enqueue({ yt: v.id, label: v.title, dur: v.dur, add: true }); this.log(`${i.user.username} (Discord) played YouTube: ${v.title}`);
+    return i.update({ content: `${had ? 'Added to queue' : 'Now playing'}: ${v.title}`, components: [] });
+  }
+  async sendChat(gid, text, by, replyTo, ch) {
+    const s = this.sessions.get(gid); if (!ch && !s?.channelId) throw new Error('Bot is not in a voice channel.');
+    await (ch ? this.tchan(gid, ch) : this.vchan(gid, s.channelId)).send({ content: text, allowedMentions: { parse: ['users'], repliedUser: true }, reply: replyTo ? { messageReference: replyTo, failIfNotExists: false } : undefined });
+    if (by) this.log(`${by} sent a chat message`);
+  }
+  async memberAction(gid, uid, action, value, by) {
+    const m = await this.client.guilds.cache.get(gid).members.fetch(uid);
+    if (action === 'mute') await m.voice.setMute(!!value);
+    else if (action === 'deafen') await m.voice.setDeaf(!!value);
+    else if (action === 'move') await m.voice.setChannel(this.vchan(gid, value).id);
+    else if (action === 'kick') await m.voice.disconnect();
+    else throw new Error('Unknown action.');
+    this.log(`${by}: ${action} ${m.displayName}${action === 'mute' || action === 'deafen' ? (value ? ' on' : ' off') : ''}`);
+  }
+  async setNick(gid, nick, by) { await this.client.guilds.cache.get(gid).members.me.setNickname(nick || null); this.log(`${by} set nickname to "${nick || '(none)'}"`); this.emitRoom(gid); }
+
+  // ---- voice ----
+  async voiceJoin(s, cid) {
+    const ch = this.vchan(s.guildId, cid);
+    if (!ch.permissionsFor(ch.guild.members.me).has([P.Connect, P.Speak])) throw new Error('Bot lacks Connect/Speak in that channel.');
+    const conn = V.joinVoiceChannel({ channelId: cid, guildId: s.guildId, adapterCreator: ch.guild.voiceAdapterCreator, group: 'bot' + this.id, selfMute: s.selfMute, selfDeaf: s.selfDeaf });
+    if (s.conn !== conn) {
+      s.conn = conn;
+      s.player = V.createAudioPlayer({ behaviors: { noSubscriber: V.NoSubscriberBehavior.Play, maxMissedFrames: 10 } });
+      s.player.on(V.AudioPlayerStatus.Idle, () => s.mixer.endStream());
+      s.player.on('error', (e) => { this.log(`Player: ${e.message}`); s.mixer.endStream(); });
+      conn.subscribe(s.player);
+      const rx = conn.receiver;
+      rx.speaking.on('start', (uid) => {
+        s.setSpeaking(uid, true);
+        if (rx.subscriptions.has(uid)) return;
+        rx.subscribe(uid, { end: { behavior: V.EndBehaviorType.AfterSilence, duration: 1000 } })
+          .on('data', (p) => s.onOpus(uid, p)).on('error', () => {});
+      });
+      rx.speaking.on('end', (uid) => s.setSpeaking(uid, false));
+      conn.on(V.VoiceConnectionStatus.Disconnected, async () => {
+        try { await Promise.race([V.entersState(conn, V.VoiceConnectionStatus.Signalling, 5e3), V.entersState(conn, V.VoiceConnectionStatus.Connecting, 5e3)]); }
+        catch { if (s.conn === conn) { conn.destroy(); s.conn = null; s.reconnects++; this.log('Voice connection lost, reconnecting…'); this.rejoin(s, s.channelId, 0); } }
+      });
+    }
+    await V.entersState(conn, V.VoiceConnectionStatus.Ready, 20e3).catch(() => { throw new Error('Voice connection timed out.'); });
+  }
+  rejoin(s, cid, n) {
+    const D = [3, 10, 30, 60, 120];
+    if (!cid || s.channelId !== cid || this.stopping) return;
+    if (n >= D.length) { s.rejoining = false; this.log('Could not reconnect to voice. Gave up.'); s.cleanup(); return; }
+    s.rejoining = true; this.emitRoom(s.guildId);
+    setTimeout(() => {
+      if (s.channelId !== cid || s.conn || this.status !== 'online') return;
+      audit.als.run({ source: 'system', actor: 'auto-rejoin' }, () => s.join(cid, 'Auto-rejoin')).then(() => { s.rejoining = false; this.emitRoom(s.guildId); })
+        .catch((e) => { s.conn?.destroy(); s.conn = null; this.log(`Rejoin attempt ${n + 1} failed: ${e.message}`); this.rejoin(s, cid, n + 1); });
+    }, D[n] * 1000);
+  }
+  saveVoice(gid, cid) {
+    if (this.stopping) return;
+    const v = { ...(this.settings.voice || {}) }; if (cid) v[gid] = cid; else delete v[gid];
+    if (JSON.stringify(v) === JSON.stringify(this.settings.voice || {})) return;
+    this.settings = { ...this.settings, voice: v }; q('UPDATE bots SET settings=? WHERE id=?').run(JSON.stringify(this.settings), this.id);
+  }
+  health() {
+    return { gateway: this.client?.ws.ping ?? null, sessions: [...this.sessions.values()].filter((s) => s.channelId).map((s) => ({ where: s.where(), ping: s.conn?.ping?.udp ?? s.conn?.ping?.ws ?? null, reconnects: s.reconnects, rejoining: !!s.rejoining, listeners: this.hub.listeners(this.id, s.guildId), since: s.since })) };
+  }
+  voiceLeave(s) { const c = s.conn; s.conn = null; c?.destroy(); }
+  voiceSelf(s) { s.conn?.rejoin({ channelId: s.channelId, selfMute: s.selfMute, selfDeaf: s.selfDeaf }); if (s.selfDeaf) s.speaking.clear(); }
+  voicePlay(s, stream) { s.player?.play(V.createAudioResource(stream, { inputType: V.StreamType.Opus, silencePaddingFrames: 3 })); if (s.selfMute) s.player?.pause(); }
+  async discordSounds(gid) {
+    const { Routes } = require('discord.js'), g = this.client?.guilds.cache.get(gid); if (!g) throw new Error('Server not found.');
+    this._defSounds = this._defSounds || await this.client.rest.get(Routes.soundboardDefaultSounds()).catch(() => []);
+    const own = await this.client.rest.get(Routes.guildSoundboardSounds(gid)).then((r) => r.items || r).catch(() => []);
+    const s = this.sessions.get(gid), ch = s?.channelId && g.channels.cache.get(s.channelId), me = g.members.me;
+    const perm = ch && me ? ch.permissionsFor(me) : null, why = !s?.channelId ? 'Bot is not in a voice channel.' : !perm?.has(P.UseSoundboard) ? 'Bot lacks the "Use Soundboard" permission.' : s.selfDeaf || s.selfMute || me?.voice?.serverMute || me?.voice?.serverDeaf ? 'Bot is muted or deafened.' : null;
+    const map = (x, src) => ({ id: x.sound_id, name: x.name, emoji: x.emoji_name || '', emojiId: x.emoji_id || null, vol: x.volume, src, locked: x.available === false ? 'Locked: this server lost the boosts needed for this sound.' : null });
+    return { blocked: why, tier: g.premiumTier, slots: [8, 24, 36, 48][g.premiumTier] || 8, guild: own.map((x) => map(x, gid)), defaults: this._defSounds.map((x) => map(x, null)) };
+  }
+  async playDiscordSound(gid, id, src) {
+    const { Routes } = require('discord.js'), s = this.sessions.get(gid); if (!s?.channelId) throw new Error('Bot is not in a voice channel.');
+    await this.client.rest.post(Routes.sendSoundboardSound(s.channelId), { body: { sound_id: String(id), ...(src ? { source_guild_id: String(src) } : {}) } }).catch((e) => { throw new Error(/50013|Missing Permissions/i.test(e.message) ? 'Bot lacks the "Use Soundboard" permission here.' : e.message); });
+  }
+
+  onVoice(o, n) {
+    const gid = n.guild.id, s = this.sessions.get(gid), me = this.client.user.id;
+    if (n.id === me && s?.channelId) {
+      if (!n.channelId) { if (s.conn) { this.log('Bot was disconnected from voice'); this.voiceLeave(s); } s.cleanup(); return; }
+      if (n.channelId !== s.channelId && s.conn?.joinConfig.channelId !== n.channelId) { s.channelId = n.channelId; this.log(`Bot was moved to ${s.where()}`); this.emitGuilds(); }
+    }
+    if (s?.follow && n.id === s.follow && o.channelId !== n.channelId) {
+      if (n.channelId) s.join(n.channelId, 'Follow').catch((e) => this.log(`Follow failed: ${e.message}`));
+      else if (s.channelId) s.leave('Follow (user left)');
+    }
+    if (s?.channelId && (o.channelId === s.channelId || n.channelId === s.channelId) && n.id !== me && o.channelId !== n.channelId)
+{ const j = n.channelId === s.channelId; this.log(`${n.member?.displayName || 'Someone'} ${j ? 'joined' : 'left'} the room`); this.emitEvent(j ? 'member.join' : 'member.leave', { guildId: gid, channelId: s.channelId, userId: n.id, name: n.member?.displayName }); }
+    this.emitRoom(gid);
+  }
+  emitRoom(gid) {
+    clearTimeout(this._t.get(gid));
+    this._t.set(gid, setTimeout(() => { if (this.hub.hasGuildViewers(this.id, gid)) this.hub.toGuild(this.id, gid, { t: 'room', room: this.room(gid) }); }, 80));
+  }
+  emitGuilds() { this.hub.toBot(this.id, { t: 'guilds', list: this.guilds() }); }
+
+  // ---- slash commands ----
+  allowed(i) {
+    if (this.owners.has(i.user.id) || i.memberPermissions?.has(P.ManageGuild)) return 'admin';
+    const rows = q('SELECT type,target FROM cmd_perms WHERE bot_id=? AND guild_id=?').all(this.id, i.guildId);
+    const roles = i.member?.roles?.cache;
+    return rows.some((r) => (r.type === 'user' && r.target === i.user.id) || (r.type === 'role' && roles?.has(r.target))) ? 'user' : null;
+  }
+  async onCommand(i) {
+    const eph = (content) => i.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+    if (!i.guild) return eph('Use this in a server.');
+    const lvl = this.allowed(i), sub = i.options.getSubcommand();
+    if (!lvl) return eph('You are not allowed to use this bot.');
+    const s = this.sess(i.guildId), by = `${i.user.username} (Discord)`;
+    this.emitEvent('command', { guildId: i.guildId, userId: i.user.id, user: i.user.username, command: sub });
+    if (['allow', 'deny', 'perms'].includes(sub) && lvl !== 'admin') return eph('Only the bot owner or server managers can change permissions.');
+    switch (sub) {
+      case 'join': case 'move': {
+        const ch = i.options.getChannel('channel') || i.member.voice?.channel;
+        if (!ch) return eph('Pick a channel or join one first.');
+        await i.deferReply({ flags: MessageFlags.Ephemeral }); await s.join(ch.id, by); return i.editReply(`Joined ${ch.name}.`);
+      }
+      case 'leave': if (!s.channelId) return eph('Not in a voice channel.'); s.leave(by); return eph('Disconnected.');
+      case 'mute': s.setSelf({ mute: !s.selfMute }, by); return eph(s.selfMute ? 'Muted.' : 'Unmuted.');
+      case 'deafen': s.setSelf({ deaf: !s.selfDeaf }, by); return eph(s.selfDeaf ? 'Deafened.' : 'Undeafened.');
+      case 'tts': { if (!s.channelId) return eph('Bot is not in a voice channel.'); const text = i.options.getString('text'); s.enqueue({ text, lang: i.options.getString('lang') || 'auto', label: text.slice(0, 60) }); this.log(`${by} queued TTS`); return eph('Queued.'); }
+      case 'stop': s.stopAudio(by, true); return eph('Stopped everything.');
+      case 'skip': if (!s.music) return eph('No music playing.'); s.musicCtl({ do: 'next' }); return eph('Skipped.');
+      case 'pause': if (!s.music) return eph('No music playing.'); s.musicCtl({ do: 'pause' }); return eph(s.musicPaused ? 'Paused.' : 'Resumed.');
+      case 'music': {
+        if (!s.channelId) return eph('Bot is not in a voice channel.');
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const qq = i.options.getString('query');
+        if (require('./spotify').isLink(qq)) { const r = await s.addSpotify(qq, true); this.log(`${by} played Spotify: ${r.name}`); return i.editReply(`Spotify: ${r.name} — ${r.count} song${r.count > 1 ? 's' : ''} ${s.musicQ?.length ? 'added' : 'playing'}.`); }
+        const pl = qq.match(/[?&]list=([\w-]{12,64})/); if (pl) { const r = await s.addYTPlaylist(pl[1], true); this.log(`${by} played YouTube playlist: ${r.name}`); return i.editReply(`Playlist: ${r.name} — ${r.count} songs added.`); }
+        const yl = qq.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/))([\w-]{11})/); if (yl) { s.enqueue({ yt: yl[1], label: 'YouTube video', add: true }); return i.editReply('Added the YouTube link.'); }
+        const r = await require('./music').search(qq); if (!r.length) return i.editReply('No results.');
+        this._yt = this._yt || new Map(); this._yt.set(i.user.id, r);
+        const mm = (d) => d ? ` · ${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, '0')}` : '';
+        const menu = new StringSelectMenuBuilder().setCustomId('vlyt').setPlaceholder('Pick a song').addOptions(r.map((v, n) => ({ label: v.title.slice(0, 100) || 'Untitled', description: (v.channel + mm(v.dur)).slice(0, 100) || undefined, value: String(n) })));
+        return i.editReply({ content: s.music ? 'Pick a song to add to the queue:' : 'Pick a song to play:', components: [new ActionRowBuilder().addComponents(menu)] });
+      }
+      case 'replay': { if (!s.channelId) return eph('Bot is not in a voice channel.'); const n = (i.options.getInteger('n') || 1) - 1; if (!s.history[n]) return eph(s.history.length ? `Only ${s.history.length} recent items.` : 'Nothing played yet.'); const h = s.replay(n); this.log(`${by} replayed ${h.label}`); return eph(`Replaying: ${h.label}`); }
+      case 'follow': { const u = i.options.getUser('user'); s.follow = u?.id || null; this.emitRoom(i.guildId); this.log(`${by} ${u ? 'set follow to ' + u.username : 'stopped follow'}`);
+        if (u) { const vc = (await i.guild.members.fetch(u.id).catch(() => null))?.voice?.channelId; if (vc && vc !== s.channelId) await s.join(vc, 'Follow').catch(() => {}); }
+        return eph(u ? `Following ${u.username}.` : 'Follow off.'); }
+      case 'allow': case 'deny': {
+        const t = i.options.getMentionable('target'), type = t.constructor.name === 'Role' ? 'role' : 'user';
+        if (sub === 'allow') q('INSERT OR REPLACE INTO cmd_perms(bot_id,guild_id,type,target) VALUES(?,?,?,?)').run(this.id, i.guildId, type, t.id);
+        else q('DELETE FROM cmd_perms WHERE bot_id=? AND guild_id=? AND target=?').run(this.id, i.guildId, t.id);
+        this.log(`${by} ${sub === 'allow' ? 'allowed' : 'removed'} ${type} ${t.name || t.displayName || t.user?.username}`);
+        this.hub.toBot(this.id, { t: 'perms' });
+        return eph(`${sub === 'allow' ? 'Allowed' : 'Removed'} <${type === 'role' ? '@&' : '@'}${t.id}>.`);
+      }
+      case 'perms': { const rows = q('SELECT type,target FROM cmd_perms WHERE bot_id=? AND guild_id=?').all(this.id, i.guildId);
+        return eph(rows.length ? rows.map((r) => `<${r.type === 'role' ? '@&' : '@'}${r.target}>`).join(', ') : 'Only the owner and server managers.'); }
+    }
+  }
+  // resolve names for permissions list in web panel
+  permList(gid) {
+    const g = this.client?.guilds.cache.get(gid);
+    return q('SELECT type,target FROM cmd_perms WHERE bot_id=? AND guild_id=?').all(this.id, gid).map((r) => ({ ...r, name: r.type === 'role' ? g?.roles.cache.get(r.target)?.name : g?.members.cache.get(r.target)?.displayName || this.client?.users.cache.get(r.target)?.username }));
+  }
+}
+module.exports = { Bot };
