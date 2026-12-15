@@ -13,7 +13,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Area | State |
 |---|---|
 | Live service | Running on the Pi 5 (systemd `voicelink`, port 3051, HTTPS). Last restart 2026-12-15 21:51, after the last code change, so everything below is live |
-| Git | v4 and v5 are committed on the branch `clips-music-recording` (2026-12-16), not yet merged into `main` |
+| Git | Everything up to v5 is committed and on `main` (2026-12-16) |
 | Automated tests | None in the repo. Checks were run with throwaway scripts, demo bots and fake audio |
 
 ### What has been checked
@@ -45,7 +45,6 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 ### To do
 - [ ] Try the "Not checked yet" list above in a real call. Start with `/vl clip`: it covers capture, export and posting.
 - [ ] Give the bot **Attach Files** in channels where clips are posted.
-- [ ] Merge the branch `clips-music-recording` into `main`.
 - [ ] Confirm what "a toggle for turning off the recording" meant. Built as: recording off per server and per person. The "recording started" chat notice was kept on.
 
 ### Known problem
