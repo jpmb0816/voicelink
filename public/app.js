@@ -279,6 +279,8 @@ function pop(anchor, items) {
 document.addEventListener('pointerdown', (e) => { if (popEl && !popEl.contains(e.target)) { popEl.remove(); popEl = null; } });
 
 // ---------- auth ----------
+const LEGAL = 'https://github.com/jpmb0816/voicelink-legal/blob/main/';
+const legal = (pre = '') => { const a = (f, t) => h('a', { href: LEGAL + f, target: '_blank', rel: 'noopener noreferrer' }, t); return h('p', { class: 'mut small' }, pre, a('TERMS.md', 'Terms of Service'), pre ? ' and ' : ' · ', a('PRIVACY.md', 'Privacy Policy')); };
 function renderAuth(mode = 'login') {
   const reg = mode === 'register', err = h('p', { class: 'bad small', role: 'alert' });
   const u = h('input', { type: 'text', name: 'username', autocomplete: 'username', required: true, maxlength: 32 });
@@ -298,7 +300,7 @@ function renderAuth(mode = 'login') {
     h('div', { class: 'brand' }, ic('logo'), 'VoiceLink'),
     h('p', { class: 'mut' }, S.cfg.firstRun ? 'Create the first account. It becomes the admin.' : reg ? 'Create your account.' : 'Sign in to control your Discord voice bots.'),
     S.cfg.registration && !S.cfg.firstRun ? h('div', { class: 'seg' }, h('button', { class: reg ? '' : 'on', type: 'button', onclick: () => renderAuth('login') }, 'Sign in'), h('button', { class: reg ? 'on' : '', type: 'button', onclick: () => renderAuth('register') }, 'Create account')) : null,
-    f, S.cfg.demo ? h('p', { class: 'mut small' }, 'Demo mode: demo / demo1234') : null)));
+    f, S.cfg.demo ? h('p', { class: 'mut small' }, 'Demo mode: demo / demo1234') : null, legal(reg ? 'By creating an account you agree to the ' : ''))));
   u.focus();
 }
 
@@ -1373,7 +1375,7 @@ function accountModal() {
     h('div', { class: 'sec' }, h('div', { class: 'row' }, h('b', { class: 'grow' }, 'Signed-in devices'), h('button', { class: 'btn sm', onclick: () => api('/sessions', { method: 'DELETE' }).then((r) => { toast(`Signed out ${r.count} device(s)`); loadSess(); }).catch(errT) }, 'Sign out others')), sess),
     h('div', { class: 'sec' }, h('b', {}, 'Change password'), h('label', { class: 'f' }, 'Current password', cur), h('label', { class: 'f' }, 'New password (8+ characters)', np),
       h('button', { class: 'btn pri', onclick: () => api('/password', { method: 'POST', body: { current: cur.value, password: np.value } }).then(() => { cur.value = np.value = ''; toast('Password changed. Other devices were signed out.'); loadSess(); }).catch(errT) }, 'Update password')),
-    h('div', { class: 'sec' }, h('button', { class: 'btn danger', onclick: logout }, ic('logout', 'sm'), 'Sign out'))));
+    h('div', { class: 'sec' }, h('button', { class: 'btn danger', onclick: logout }, ic('logout', 'sm'), 'Sign out'), legal())));
 }
 function recoveryModal(codes) {
   const txt = codes.join('\n');

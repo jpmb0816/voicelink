@@ -100,3 +100,6 @@ Admin → **System health** shows CPU, temperature, memory, disk, uptime and spe
 ## Notes
 - A bot can be in one voice room per server (Discord limit). It can be in rooms on several servers at once.
 - Discord voice uses DAVE end-to-end encryption, handled by `@snazzah/davey`.
+
+## Legal
+[Terms of Service](https://github.com/jpmb0816/voicelink-legal/blob/main/TERMS.md) · [Privacy Policy](https://github.com/jpmb0816/voicelink-legal/blob/main/PRIVACY.md)

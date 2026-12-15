@@ -173,7 +173,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - Per bot: auto-leave, rejoin after restart, history and queue size, resume music, lower music when people talk, clip size limit.
 - Discord: turn on Message Content Intent. Permissions: Connect, Speak, Send Messages, Attach Files, plus mute / deafen / move members if wanted.
 - Outside services used: Discord, YouTube, Spotify embed pages, Microsoft Edge TTS, MyInstants, Freesound, and the model download for transcription.
-- Legal pages: separate repo, `voicelink-legal`.
+- Legal pages: separate repo, [voicelink-legal](https://github.com/jpmb0816/voicelink-legal), linked from the sign-in page, the account window and the README. Update them whenever what is stored, how long, or which outside services are used changes.
 
 ## 10. Security and privacy
 - Passwords hashed with scrypt; bot tokens encrypted (AES-256-GCM) and never sent to the browser; optional two-factor login.
@@ -200,7 +200,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **v3**: backups, sessions and 2FA, health and auto-rejoin.
 - **v4** (about 2026-12-13 to 15): music and Spotify, soundboards and sound import, volumes, chat tab, speech-based music lowering, saved state.
 - **v5** (2026-12-15): clips and recording, editor, transcription controls, copying sounds between bots, `/vl clip` and `recordme`, post to Discord, transcript search, skip silence, storage, entrance sounds, hotkeys, twitching fix.
-- **2026-12-16**: this file rewritten; lyrics proposed, then parked.
+- **2026-12-16**: this file rewritten; lyrics proposed, then parked; terms and privacy policy updated for recording and linked in the app.
 
 ---
 
