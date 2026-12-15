@@ -17,6 +17,8 @@ const backup = require('./backup');
 const QR = require('qrcode');
 const integ = require('./integrations');
 const audit = require('./audit');
+const boards = require('./boards');
+const clips = require('./clips');
 
 const PORT = Number(process.env.PORT) || 3051;
 const DEMO = process.env.DEMO === '1';
@@ -218,7 +220,7 @@ function removeBot(id) {
   const b = hub.bots.get(id); if (b) b.stop();
   hub.bots.delete(id);
   for (const s of q('SELECT file FROM sounds WHERE bot_id=?').all(id)) fs.rm(path.join(DATA, 'sounds', s.file), () => {});
-  q('DELETE FROM bots WHERE id=?').run(id);
+  clips.removeBot(id); q('DELETE FROM bots WHERE id=?').run(id);
 }
 const botAccess = (min) => (req, res, next) => {
   const r = hub.access(req.acct, Number(req.params.id));
@@ -230,7 +232,7 @@ app.get('/api/bots', need, (req, res) => {
     : q(`SELECT b.id,b.owner_id,a.username owner FROM bots b JOIN accounts a ON a.id=b.owner_id WHERE b.owner_id=? OR b.id IN (SELECT bot_id FROM shares WHERE account_id=?)`).all(req.acct.id, req.acct.id);
   res.json(rows.filter((r) => hub.bots.has(r.id)).map((r) => {
     const b = hub.bots.get(r.id);
-    return { ...b.info(), owner: r.owner, role: hub.access(req.acct, r.id), active: b.guilds().filter((g) => g.channelId).map((g) => ({ guild: g.name, channel: g.channelName, by: g.lock })) };
+    return { ...b.info(), owner: r.owner, role: hub.access(req.acct, r.id), canSound: hub.rights(req.acct, r.id).has('sound'), active: b.guilds().filter((g) => g.channelId).map((g) => ({ guild: g.name, channel: g.channelName, by: g.lock })) };
   }));
 });
 app.post('/api/bots', need, wrap((req, res) => {
@@ -270,23 +272,22 @@ app.delete('/api/bots/:id/shares/:aid', need, botAccess('owner'), (req, res) => 
 // ---- soundboard ----
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 * 1024 * 1024, files: 1 },
   fileFilter: (req, f, cb) => cb(null, /^(audio\/|video\/(mp4|webm|ogg))/.test(f.mimetype)) });
-app.get('/api/bots/:id/sounds', need, botAccess('any'), (req, res) => res.json(q('SELECT id,name FROM sounds WHERE bot_id=? ORDER BY name').all(req.bot.id)));
+app.get('/api/bots/:id/sounds', need, botAccess('any'), (req, res) => res.json(boards.list(req.bot.id, req.acct.id)));
+boards.routes(app, { need, botAccess, wrap, hub });
+clips.routes(app, { need, botAccess, wrap, hub, limited: A.limited });
 app.post('/api/bots/:id/sounds', need, botAccess('sound'), upload.single('file'), wrap((req, res) => {
   if (!req.file) throw fail('Pick an audio file (max 3 MB).');
-  if (q('SELECT COUNT(*) n FROM sounds WHERE bot_id=?').get(req.bot.id).n >= 50) throw fail('Limit is 50 sounds.');
-  const name = String(req.body?.name || req.file.originalname).replace(/\.[^.]+$/, '').trim().slice(0, 32) || 'Sound';
-  const file = crypto.randomBytes(12).toString('hex') + '.bin';
-  fs.writeFileSync(path.join(DATA, 'sounds', file), req.file.buffer, { mode: 0o600 });
-  q('INSERT INTO sounds(bot_id,name,file) VALUES(?,?,?)').run(req.bot.id, name, file); res.json({ ok: true });
+  boards.checkLimit(req.bot.id);
+  const name = String(req.body?.name || req.file.originalname.replace(/\.[^.]+$/, '')).trim().slice(0, 32) || 'Sound';
+  boards.addSound(req.bot.id, name, req.file.buffer, req.body?.board); hub.toBot(req.bot.id, { t: 'sounds' }); res.json({ ok: true });
 }));
 app.get('/api/sfx/search', need, wrap(async (req, res) => { if (A.limited('sfx:' + req.acct.id, 20, 6e4)) throw fail('Slow down a little.', 429); const sx = require('./sfx'); res.json(await (req.query.src === 'mi' ? sx.myinstants(req.query.q) : sx.search(req.query.q))); }));
 app.post('/api/bots/:id/sounds/import', need, botAccess('sound'), wrap(async (req, res) => {
   if (A.limited('sfxdl:' + req.acct.id, 10, 6e4)) throw fail('Slow down a little.', 429);
-  if (q('SELECT COUNT(*) n FROM sounds WHERE bot_id=?').get(req.bot.id).n >= 50) throw fail('Limit is 50 sounds.');
+  boards.checkLimit(req.bot.id);
   let d; try { d = await require('./sfx').download(String(req.body?.url || '')); } catch (e) { throw fail(e.message); }
-  const name = String(req.body?.name || d.name).trim().slice(0, 32) || 'Sound', file = crypto.randomBytes(12).toString('hex') + '.bin';
-  fs.writeFileSync(path.join(DATA, 'sounds', file), d.buf, { mode: 0o600 });
-  q('INSERT INTO sounds(bot_id,name,file) VALUES(?,?,?)').run(req.bot.id, name, file); res.json({ ok: true });
+  const name = String(req.body?.name || d.name).trim().slice(0, 32) || 'Sound';
+  boards.addSound(req.bot.id, name, d.buf, req.body?.board); hub.toBot(req.bot.id, { t: 'sounds' }); res.json({ ok: true });
 }));
 app.get('/api/bots/:id/topsounds', need, botAccess('any'), (req, res) => {
   const L = q(`SELECT u.kind,u.ref,u.name,u.extra,u.n FROM sound_uses u LEFT JOIN sounds s ON u.kind='custom' AND s.id=CAST(u.ref AS INTEGER) AND s.bot_id=u.bot_id
@@ -300,7 +301,7 @@ app.get('/api/bots/:id/sounds/:sid/file', need, botAccess('any'), (req, res) => 
 });
 app.delete('/api/bots/:id/sounds/:sid', need, botAccess('sound'), (req, res) => {
   const r = q('SELECT file FROM sounds WHERE id=? AND bot_id=?').get(Number(req.params.sid), req.bot.id);
-  if (r) { fs.rm(path.join(DATA, 'sounds', r.file), () => {}); q('DELETE FROM sounds WHERE id=?').run(Number(req.params.sid)); }
+  if (r) { fs.rm(path.join(DATA, 'sounds', r.file), () => {}); q('DELETE FROM sounds WHERE id=?').run(Number(req.params.sid)); hub.toBot(req.bot.id, { t: 'sounds' }); }
   res.json({ ok: true });
 });
 
@@ -349,7 +350,7 @@ app.put('/api/bots/:id/settings', need, botAccess('owner'), wrap((req, res) => {
   if (![0, 5, 10, 15, 30, 60].includes(idle)) throw fail('Bad idle value.');
   const pick = (k, ok, d) => k in b ? (ok.includes(Number(b[k])) ? Number(b[k]) : (() => { throw fail('Bad value.'); })()) : cur[k] || d;
   req.bot.settings = { ...cur, idleLeave: idle, autoRejoin: 'autoRejoin' in b ? !!b.autoRejoin : cur.autoRejoin !== false,
-    histLimit: pick('histLimit', [15, 30, 50, 100], 15), queueLimit: pick('queueLimit', [50, 100, 200, 500], 100), resumeMusic: 'resumeMusic' in b ? !!b.resumeMusic : cur.resumeMusic !== false }; q('UPDATE bots SET settings=? WHERE id=?').run(JSON.stringify(req.bot.settings), req.bot.id);
+    histLimit: pick('histLimit', [15, 30, 50, 100], 15), queueLimit: pick('queueLimit', [50, 100, 200, 500], 100), resumeMusic: 'resumeMusic' in b ? !!b.resumeMusic : cur.resumeMusic !== false, duckTalk: 'duckTalk' in b ? !!b.duckTalk : cur.duckTalk !== false, voiceFilter: 'voiceFilter' in b ? !!b.voiceFilter : cur.voiceFilter !== false }; q('UPDATE bots SET settings=? WHERE id=?').run(JSON.stringify(req.bot.settings), req.bot.id);
   hub.toBot(req.bot.id, { t: 'bot', info: req.bot.info() }); res.json({ ok: true });
 }));
 
@@ -368,6 +369,10 @@ app.get('/api/bots/:id/transcript', need, botAccess('listen'), (req, res) => {
   res.set({ 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="captions-${new Date().toISOString().slice(0, 10)}.txt"` });
   res.send(rows.map((r) => `[${new Date(r.ts).toISOString().replace('T', ' ').slice(0, 19)}] ${r.name}: ${r.text}`).join('\n'));
 });
+app.put('/api/stt/model', need, admin, wrap((req, res) => {
+  const stt = require('./stt'); stt.setModel(String(req.body?.model)); audit.write(null, `${req.acct.username} set the transcription model to ${stt.model()}`, { action: 'admin.settings' });
+  for (const id of hub.bots.keys()) hub.toBot(id, { t: 'clips' }); res.json({ ok: true });
+}));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 app.use((err, req, res, next) => res.status(err.status || 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File too large (max 3 MB).' : 'Bad request.' })); // eslint-disable-line
 
@@ -385,5 +390,5 @@ const CD = path.join(__dirname, '../certs');
 const server = fs.existsSync(CD + '/key.pem') ? require('https').createServer({ key: fs.readFileSync(CD + '/key.pem'), cert: fs.readFileSync(CD + '/cert.pem') }, app) : http.createServer(app);
 hub.attach(server);
 server.listen(PORT, () => console.log(`VoiceLink on ${fs.existsSync(CD + "/key.pem") ? "https" : "http"}://localhost:${PORT}${DEMO ? ' (DEMO)' : ''}`));
-const bye = () => { for (const b of hub.bots.values()) { for (const s of b.sessions?.values() || []) try { s.saveNow(); } catch {} b.stop(true); } process.exit(0); };
+const bye = () => { for (const b of hub.bots.values()) { for (const s of b.sessions?.values() || []) { try { clips.suspend(s); } catch {} try { s.saveNow(); } catch {} } b.stop(true); } process.exit(0); };
 process.on('SIGINT', bye); process.on('SIGTERM', bye);

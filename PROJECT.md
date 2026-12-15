@@ -1,7 +1,219 @@
-# VoiceLink — Discord voice bridge
+# VoiceLink: project file
+
+Everything about the project in one place: what it does, how it is built, what is pending, known limits and history.
+Last updated: 2026-12-16. How to run it: [GUIDE.md](GUIDE.md). User-facing feature guide: [README.md](README.md).
 
 Rule: use fewer tokens; don't waste tokens.
 Rule: every change → bug, UI/UX, vulnerability, code check.
+Rule: after each change, update sections 1 to 3 here and add a line to the History.
+
+Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6 Files · 7 Data · 8 API · 9 Settings and operations · 10 Security and privacy · 11 Decisions · 12 History
+
+## 1. Status
+| Area | State |
+|---|---|
+| Live service | Running on the Pi 5 (systemd `voicelink`, port 3051, HTTPS). Last restart 2026-12-15 21:51, after the last code change, so everything below is live |
+| Git | v4 and v5 are committed on the branch `clips-music-recording` (2026-12-16), not yet merged into `main` |
+| Automated tests | None in the repo. Checks were run with throwaway scripts, demo bots and fake audio |
+
+### What has been checked
+| Feature | Checked with | Not checked yet |
+|---|---|---|
+| Clips: separate tracks, mute, trim, export to 5 formats, add to soundboard | Fake audio: passed | Real voices in a real call |
+| Noise suppression | Test tones only | Real speech and background noise |
+| Recording continues after a restart or crash | Fake audio: passed | Real call |
+| Transcription, pause / resume / stop, model switch | Stand-in worker: passed. One real clip finished with the real worker | Accuracy and speed of models bigger than Base |
+| Copy sounds to another bot | Passed | |
+| Post clip to Discord | Fake send: passed | Real upload |
+| `/vl clip`, `/vl recordme` | The code behind `/vl clip` only | Both commands inside Discord |
+| Transcript search, skip silence, recording off, opt-out | Passed | |
+| Clip size limit (deletes oldest unkept) | Not tested | All of it. Try with clips you can lose |
+| Entrance sounds | Simulated: passed | Someone really joining a room |
+| Sound hotkeys | Browser: passed | |
+| Music and Spotify | Real links, search and audio stream: passed (2026-12-15) | |
+| Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
+
+## 2. Pending
+### Waiting for a decision
+- [ ] **Synced lyrics** (proposed 2026-12-16, not started)
+  - A bot can't share its screen: Discord doesn't allow it, and using a normal account as a bot risks a ban.
+  - Proposed: (1) a live lyrics message in the voice channel chat, plus (2) a full-screen karaoke page in the Music tab. Possible later: (3) a Discord Activity, which needs a public web address.
+  - Source: LRCLIB (free, timestamps per line). The song title, artist and length would be sent to it. The button shows only when timed lyrics exist.
+  - Sync follows the bot's playback position, with − / + buttons for YouTube versions that have a different intro.
+  - Open question: do chat lyrics start by themselves or only when someone turns them on? (Suggested: only when turned on.)
+
+### To do
+- [ ] Try the "Not checked yet" list above in a real call. Start with `/vl clip`: it covers capture, export and posting.
+- [ ] Give the bot **Attach Files** in channels where clips are posted.
+- [ ] Merge the branch `clips-music-recording` into `main`.
+- [ ] Confirm what "a toggle for turning off the recording" meant. Built as: recording off per server and per person. The "recording started" chat notice was kept on.
+
+### Known problem
+- [ ] **The background service ignores `.env`.** The systemd unit sets only `PORT` and runs `node server/index.js`, which doesn't read the file (`npm start` does). It causes no harm today, because `.env` holds only the port. But a Freesound key, backup folder or transcription setting added there would do nothing. Fix: add `EnvironmentFile=-/home/jpmb0816/programming/voicelink/.env` to the unit, then daemon-reload and restart. Don't set a new `VL_SECRET` on an existing install: saved bot tokens would stop decrypting.
+
+### Skipped or parked by choice
+- Stronger noise removal: skipped.
+- More transcription work: parked. Leave it as it is for now.
+
+### Ideas, not requested
+- Automated tests kept in the repo.
+- Split `public/app.js` (1,462 lines) into smaller files.
+
+## 3. Features
+**Voice room**
+- Hear the room live, talk from the browser (open mic or push-to-talk, chosen mic), per-person volume and local mute.
+- See who is in the room: speaking, muted, streaming, camera.
+- Join, move, leave, self mute / deafen, nickname, follow a person; mute, deafen, move or disconnect members.
+- Browser recording of what you hear (.webm).
+- One person controls a bot per server at a time. Others see who, on which device; the owner and admins can take over.
+
+**Music**
+- YouTube search and links, playlists, Spotify track / album / playlist links (plays the YouTube match).
+- Timeline, ±10 s, previous / next, shuffle, repeat, queue, volume, private listening.
+- Music lowers while a person talks or a TTS / sound plays (Silero speech detector), with a live level graph.
+
+**TTS**: English, Tagalog, Taglish neural voices; recent list, saved phrases, save as sound.
+
+**Sounds**
+- Custom boards, favourites, most used, recent, Discord's own soundboard.
+- Add by upload, MyInstants, Freesound (needs a key) or direct link.
+- Select several and copy to another bot.
+- Entrance sound per person: first 10 s, at most once a minute, never interrupts another sound.
+- Hotkeys: one letter or number, only while the page is focused, not typing and no dialog open. Saved per browser.
+
+**Clips and recording**
+- Clip mode keeps the last 5 minutes; save 30 s to 5 min. Or record for up to 1 hour. Each person is a separate track.
+- Editor: mute, solo, volume and noise suppression per person, trim, skip silence. Originals are never changed.
+- Export MP3, WAV, OGG, FLAC, M4A; add to soundboard; post to Discord; transcribe with names.
+- Transcription: pause, resume, stop, show / hide, model picker (Tiny, Base, Small, Medium, Large v3 Turbo), search with jump.
+- Storage view with optional size limit. Recording off per server or per person; `/vl recordme` to opt yourself out.
+
+**Captions**: live speech-to-text with search and .txt export.
+**Schedules**: once or weekly: join, leave, TTS, sound, mute, deafen, captions. Auto-leave when alone.
+**Accounts**: register / approve, admin role, sharing with exact rights, signed-in devices, two-factor login.
+**Admin**: system health, encrypted backup and restore, daily auto-backup, audit log with CSV.
+**Integrations**: API keys and signed webhooks.
+**Background**: installable web app, lock-screen controls, auto-reconnect, bots rejoin after a restart.
+
+**Discord commands** (`/vl`): join, move, leave, mute, deafen, tts, stop, replay, music, skip, pause, clip, recordme, follow, allow, deny, perms. `recordme` is open to everyone; the rest need the app owner, Manage Server, or `/vl allow`.
+
+## 4. Limits
+| What | Limit |
+|---|---|
+| Bots per account | 10 |
+| Voice rooms | One per bot per server (Discord's rule) |
+| Sounds / boards per bot | 200 / 30 |
+| Sound upload or import | 3 MB |
+| Clip added as a sound | 120 s |
+| Clip buffer / recording | 5 min / 1 hour |
+| Clip lifetime | 7 days unless kept |
+| Waiting for the bot to rejoin before a recording is closed | 10 min |
+| Clip posted to Discord | Kept under about 9.5 MB, so up to about 39 min |
+| TTS text | 500 characters |
+| Music cache | 1 GB, emptied on every start |
+| Captions / audit log / login | Kept 30 days / 90 days / 30 days |
+| API | 60 requests per minute per key |
+
+Known behaviour
+- The restart itself is a silent gap in a recording.
+- Skip silence shortens gaps to about a second; it doesn't remove them.
+- Hotkeys don't work while another window or a game is focused. That is what prevents clashes.
+- A picked transcription model also applies to live captions. Models bigger than Base may be too slow for captions on the Pi.
+- Clip audio is not in backups.
+- YouTube playback depends on yt-dlp; update it when music breaks.
+
+## 5. Architecture
+- **Server**: Node 22 (CommonJS), express 5 and ws on one port, `node:sqlite`, discord.js 14, `@discordjs/voice` with `@snazzah/davey` (Discord's end-to-end voice encryption), opusscript, ffmpeg, yt-dlp, msedge-tts, onnxruntime (Silero VAD), Python worker with faster-whisper.
+- **Page**: plain JavaScript, AudioWorklet, SVG icons, PWA. No build step: files in `public/` are served straight from disk.
+- **Listen**: Opus per person → decode → 48 kHz mono frames tagged by person → WebSocket → mixed in the browser.
+- **Talk**: mic → worklet → WebSocket → server mixer (mic + TTS + sounds + music) → Opus → Discord. The mixer always sends 20 ms frames.
+- **Recording**: Discord sends each person separately, so each one's Opus packets go unchanged into their own Ogg file, with silence filling the gaps to stay aligned. About 1 s is written at a time, so a crash loses very little. Edits are stored as data and applied on export.
+- **Clip buffer**: kept in memory, saved to disk on a clean shutdown.
+- **Transcription jobs**: stored in the database, so they survive restarts. One worker is shared by all bots.
+
+## 6. Files
+| File | Job |
+|---|---|
+| `server/index.js` | HTTP server, most API routes, startup and shutdown |
+| `server/hub.js` | WebSocket, who is online, control lock, live actions |
+| `server/bot.js` | Discord client, `/vl` commands, chat, entrance trigger |
+| `server/session.js` | One bot in one server: voice connection, queue, music, captions |
+| `server/mixer.js` | Mixes audio into Opus frames, runs ffmpeg |
+| `server/clips.js` | Clips, recording, editor export, transcription jobs, storage |
+| `server/boards.js` | Boards, favourites, copying, entrance sounds |
+| `server/music.js`, `spotify.js` | YouTube search and streaming; Spotify links to song names |
+| `server/sfx.js`, `tts.js` | Sound import; neural voices |
+| `server/vad.js`, `models/silero_vad.onnx` | Speech detection |
+| `server/stt.js`, `stt_worker.py` | Whisper worker manager and worker |
+| `server/scheduler.js` | Schedules and auto-leave |
+| `server/integrations.js` | API keys, `/api/v1`, webhooks |
+| `server/auth.js`, `audit.js`, `backup.js`, `db.js` | Login and 2FA; log; backups; database, encryption, rights |
+| `server/demo.js` | Fake servers for `npm run demo` |
+| `public/app.js`, `app.css`, `index.html` | The whole interface |
+| `public/worklets.js`, `sw.js` | Audio worklets; service worker |
+| `install.sh`, `deploy/` | Installer and systemd units |
+
+## 7. Data
+Stored in `data/` (not in git): `voicelink.db`, `secret.key`, `sounds/`, `clips/`, `cache/`, `tmp/`.
+**`secret.key` (or `VL_SECRET`) decrypts the bot tokens. Without it they can't be recovered.**
+
+| Tables | Hold |
+|---|---|
+| `accounts`, `sessions`, `settings` | Accounts, logins, server-wide settings |
+| `bots`, `shares`, `cmd_perms`, `sess_state` | Bots (encrypted token), sharing, `/vl` access, state restored after a restart |
+| `sounds`, `boards`, `board_items`, `sound_favs`, `sound_uses`, `entrances` | Sounds and how they are used |
+| `clips`, `clip_mode`, `clip_off`, `rec_out` | Clips with edits and transcripts; clip mode on; recording off; people opted out |
+| `transcripts` | Live captions |
+| `schedules`, `api_keys`, `webhooks`, `audit` | As named |
+
+In `clips`, `len = 0` means the recording is still running or waiting to resume; `tjob` holds an unfinished transcription.
+
+## 8. API
+- Public: `POST /api/v1/bots/ID/actions` and `GET /api/v1/bots/ID/status` with `Authorization: Bearer vlk_...`. Actions: tts, sound, join, leave, mute, deafen, stop, chat, captions.
+- Webhook events: member.join / leave, bot.join / leave, control.takeover, caption, command, schedule.run. Signed with HMAC-SHA256.
+- Page (login cookie): `/api/bots/:id/` + sounds, boards, entrances, clips, schedules, shares, settings, audit, transcript, integrations; `/api/admin/`, `/api/music/`, `/api/tts/`, `/api/sfx/`, `/api/stt/model`.
+- List every route: `grep -nE "app\.(get|post|put|patch|delete)\(" server/*.js`. Clip routes start with the `B` prefix in `clips.js`.
+
+## 9. Settings and operations
+- Restart after changing `server/`: `sudo systemctl restart voicelink`. Changes in `public/` only need a page refresh.
+- Logs: `journalctl -u voicelink -f`. Demo: `npm run demo`.
+- Environment: `PORT`, `VL_SECRET`, `TRUST_PROXY`, `VL_DATA`, `FFMPEG`, `YTDLP`, `PYTHON`, `BACKUP_DIR`, `BACKUP_PASSPHRASE`, `STT`, `STT_MODEL`, `STT_THREADS`, `FREESOUND_KEY`, `DEMO`. Examples in `.env.example`. The live service doesn't read `.env` yet (see Pending).
+- Per bot: auto-leave, rejoin after restart, history and queue size, resume music, lower music when people talk, clip size limit.
+- Discord: turn on Message Content Intent. Permissions: Connect, Speak, Send Messages, Attach Files, plus mute / deafen / move members if wanted.
+- Outside services used: Discord, YouTube, Spotify embed pages, Microsoft Edge TTS, MyInstants, Freesound, and the model download for transcription.
+- Legal pages: separate repo, `voicelink-legal`.
+
+## 10. Security and privacy
+- Passwords hashed with scrypt; bot tokens encrypted (AES-256-GCM) and never sent to the browser; optional two-factor login.
+- Same-site cookies plus Origin checks, security headers, login rate limit, and a rights check on every action.
+- Uploads are size-limited; ffmpeg reads them only through a pipe.
+- Webhooks may call local addresses on purpose (Home Assistant). Only add URLs you trust.
+- Rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, captions, record. `record` is never in a preset and must be given on purpose.
+- The bot posts a notice in chat when recording, clip mode or captions turn on. If someone opts out with `/vl recordme`, only they can undo it.
+- Bots are never recorded.
+
+## 11. Decisions
+| Decision | Why |
+|---|---|
+| Record each person's original Opus packets | Discord already separates people; no quality loss and little CPU |
+| Edits saved as data | Always possible to undo or export again |
+| Spotify plays the YouTube match | Spotify's audio is protected |
+| Hotkeys without Ctrl / Alt, page focus only | Avoids clashes with Windows, browser and games |
+| No bot screen share | Not supported for bots; workaround breaks Discord's rules |
+| Plain JavaScript, no build step | Simple to run and edit on the Pi |
+
+## 12. History
+- **v1** (phases below): accounts, bots, live voice, TTS, soundboard, `/vl`.
+- **v2**: captions, schedules, API and webhooks, exact rights, audit log.
+- **v3**: backups, sessions and 2FA, health and auto-rejoin.
+- **v4** (about 2026-12-13 to 15): music and Spotify, soundboards and sound import, volumes, chat tab, speech-based music lowering, saved state.
+- **v5** (2026-12-15): clips and recording, editor, transcription controls, copying sounds between bots, `/vl clip` and `recordme`, post to Discord, transcript search, skip silence, storage, entrance sounds, hotkeys, twitching fix.
+- **2026-12-16**: this file rewritten; lyrics proposed.
+
+---
+
+# Original plan and build log (v1 to v3)
+Kept as written at the time. Where it differs from the sections above, the sections above are right.
 
 ## Goal
 Multi-account web panel to run Discord bots in voice channels: hear the room live, talk (open mic / push-to-talk, chosen input device), TTS (EN / TL / Taglish), full bot control from web and Discord commands. Runs in background.

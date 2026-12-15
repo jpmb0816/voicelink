@@ -18,6 +18,8 @@ const CMD = new SlashCommandBuilder().setName('vl').setDescription('VoiceLink bo
   .addSubcommand((s) => s.setName('music').setDescription('Search YouTube music and pick a song').addStringOption((o) => o.setName('query').setDescription('Song or artist').setRequired(true).setMaxLength(100)))
   .addSubcommand((s) => s.setName('skip').setDescription('Skip to the next song'))
   .addSubcommand((s) => s.setName('pause').setDescription('Pause or resume the music'))
+  .addSubcommand((s) => s.setName('clip').setDescription('Save the last moments of voice and post them here').addIntegerOption((o) => o.setName('seconds').setDescription('How far back (default 30)').setMinValue(5).setMaxValue(300)))
+  .addSubcommand((s) => s.setName('recordme').setDescription('Choose if your own voice may be recorded').addBooleanOption((o) => o.setName('allow').setDescription('False = never record me').setRequired(true)))
   .addSubcommand((s) => s.setName('replay').setDescription('Replay a recent phrase or sound').addIntegerOption((o) => o.setName('n').setDescription('1 = most recent').setMinValue(1).setMaxValue(15)))
   .addSubcommand((s) => s.setName('follow').setDescription('Follow a user between channels (empty = stop)').addUserOption((o) => o.setName('user').setDescription('User')))
   .addSubcommand((s) => s.setName('allow').setDescription('Allow a user or role to use /vl').addMentionableOption((o) => o.setName('target').setDescription('User or role').setRequired(true)))
@@ -124,6 +126,12 @@ class Bot {
     const had = !!s.music; s.enqueue({ yt: v.id, label: v.title, dur: v.dur, add: true }); this.log(`${i.user.username} (Discord) played YouTube: ${v.title}`);
     return i.update({ content: `${had ? 'Added to queue' : 'Now playing'}: ${v.title}`, components: [] });
   }
+  async sendFile(gid, ch, file, name, text) {
+    const s = this.sessions.get(gid); if (!ch && !s?.channelId) throw new Error('Bot is not in a voice channel.');
+    const c = ch ? this.tchan(gid, ch) : this.vchan(gid, s.channelId), p = c.permissionsFor(c.guild.members.me);
+    if (!p?.has(P.SendMessages) || !p.has(P.AttachFiles)) throw new Error('The bot needs "Send Messages" and "Attach Files" in that channel.');
+    await c.send({ content: text, files: [{ attachment: file, name }], allowedMentions: { parse: [] } });
+  }
   async sendChat(gid, text, by, replyTo, ch) {
     const s = this.sessions.get(gid); if (!ch && !s?.channelId) throw new Error('Bot is not in a voice channel.');
     await (ch ? this.tchan(gid, ch) : this.vchan(gid, s.channelId)).send({ content: text, allowedMentions: { parse: ['users'], repliedUser: true }, reply: replyTo ? { messageReference: replyTo, failIfNotExists: false } : undefined });
@@ -153,7 +161,6 @@ class Bot {
       conn.subscribe(s.player);
       const rx = conn.receiver;
       rx.speaking.on('start', (uid) => {
-        s.setSpeaking(uid, true);
         if (rx.subscriptions.has(uid)) return;
         rx.subscribe(uid, { end: { behavior: V.EndBehaviorType.AfterSilence, duration: 1000 } })
           .on('data', (p) => s.onOpus(uid, p)).on('error', () => {});
@@ -214,7 +221,7 @@ class Bot {
       else if (s.channelId) s.leave('Follow (user left)');
     }
     if (s?.channelId && (o.channelId === s.channelId || n.channelId === s.channelId) && n.id !== me && o.channelId !== n.channelId)
-{ const j = n.channelId === s.channelId; this.log(`${n.member?.displayName || 'Someone'} ${j ? 'joined' : 'left'} the room`); this.emitEvent(j ? 'member.join' : 'member.leave', { guildId: gid, channelId: s.channelId, userId: n.id, name: n.member?.displayName }); }
+{ const j = n.channelId === s.channelId; if (j && !n.member?.user.bot) require('./boards').playEntrance(s, n.id); this.log(`${n.member?.displayName || 'Someone'} ${j ? 'joined' : 'left'} the room`); this.emitEvent(j ? 'member.join' : 'member.leave', { guildId: gid, channelId: s.channelId, userId: n.id, name: n.member?.displayName }); }
     this.emitRoom(gid);
   }
   emitRoom(gid) {
@@ -234,6 +241,7 @@ class Bot {
     const eph = (content) => i.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
     if (!i.guild) return eph('Use this in a server.');
     const lvl = this.allowed(i), sub = i.options.getSubcommand();
+    if (sub === 'recordme') { const on = i.options.getBoolean('allow'); require('./clips').optOut(this.sess(i.guildId), i.user.id, !on, true, i.user.username); return eph(on ? 'Your voice can be recorded.' : 'Your voice will not be recorded from now on. Clips already saved are not changed.'); } // open to everyone
     if (!lvl) return eph('You are not allowed to use this bot.');
     const s = this.sess(i.guildId), by = `${i.user.username} (Discord)`;
     this.emitEvent('command', { guildId: i.guildId, userId: i.user.id, user: i.user.username, command: sub });
@@ -249,6 +257,11 @@ class Bot {
       case 'deafen': s.setSelf({ deaf: !s.selfDeaf }, by); return eph(s.selfDeaf ? 'Deafened.' : 'Undeafened.');
       case 'tts': { if (!s.channelId) return eph('Bot is not in a voice channel.'); const text = i.options.getString('text'); s.enqueue({ text, lang: i.options.getString('lang') || 'auto', label: text.slice(0, 60) }); this.log(`${by} queued TTS`); return eph('Queued.'); }
       case 'stop': s.stopAudio(by, true); return eph('Stopped everything.');
+      case 'clip': {
+        if (!s.channelId) return eph('Bot is not in a voice channel.'); await i.deferReply();
+        let f; try { f = await require('./clips').command(s, i.options.getInteger('seconds') || 30, by); await i.editReply({ content: 'Clip saved.', files: [{ attachment: f.file, name: f.name }] }); }
+        catch (e) { await i.editReply(/clip mode/.test(e.message) ? 'Clip mode is off. Turn it on in the Clips tab of the web panel first.' : `Could not post the clip: ${e.message}`); } finally { if (f) require('fs').rmSync(f.file, { force: true }); } return;
+      }
       case 'skip': if (!s.music) return eph('No music playing.'); s.musicCtl({ do: 'next' }); return eph('Skipped.');
       case 'pause': if (!s.music) return eph('No music playing.'); s.musicCtl({ do: 'pause' }); return eph(s.musicPaused ? 'Paused.' : 'Resumed.');
       case 'music': {

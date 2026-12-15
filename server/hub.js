@@ -121,10 +121,9 @@ class Hub {
       case 'replay': { ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); const h = s.history[Number(m.i)]; need(h && h.text ? 'tts' : 'sound'); s.replay(Number(m.i)); b.log(`${by} replayed ${h.label}`); return; }
       case 'dsound': { this.used(b.id, gid, 'discord', String(m.id), str(m.name, 40), { src: /^\d{5,25}$/.test(String(m.src)) ? String(m.src) : null, emoji: str(m.emoji, 8), emojiId: /^\d{5,25}$/.test(String(m.emojiId)) ? String(m.emojiId) : null }); need('sound'); ctl(); if (!/^\d{1,25}$/.test(String(m.id))) throw new Error('Bad sound.'); await b.playDiscordSound(gid, m.id, /^\d{5,25}$/.test(String(m.src)) ? m.src : null); /* real Discord soundboard: Discord plays it, no player controls */ b.log(`${by} played Discord sound ${str(m.name, 40)}`); return; }
       case 'savesound': { need('sound'); const h = m.text ? { text: str(m.text, 500).trim(), lang: str(m.lang, 10), voice: str(m.voice, 64), rate: m.rate } : s.history[Number(m.i)]; if (!h || !h.text) throw new Error('Only TTS can be saved.');
-        if (q('SELECT COUNT(*) n FROM sounds WHERE bot_id=?').get(b.id).n >= 50) throw new Error('Limit is 50 sounds.');
+        const boards = require('./boards'); boards.checkLimit(b.id);
         const { stream } = await require('./tts').synth(h.text, h); const parts = []; for await (const c of stream) parts.push(c);
-        const file = crypto.randomBytes(12).toString('hex') + '.bin'; require('fs').writeFileSync(path.join(DATA, 'sounds', file), Buffer.concat(parts), { mode: 0o600 });
-        q('INSERT INTO sounds(bot_id,name,file) VALUES(?,?,?)').run(b.id, (str(m.name, 32).trim() || h.text).slice(0, 32), file); b.log(`${by} saved TTS as sound`); return; }
+        boards.addSound(b.id, (str(m.name, 32).trim() || h.text).slice(0, 32), Buffer.concat(parts), m.board); this.toBot(b.id, { t: 'sounds' }); b.log(`${by} saved TTS as sound`); return; }
       case 'music': { need('sound'); ctl(); s.musicCtl({ do: str(m.do, 10), v: m.v, i: m.i }); return; }
       case 'vol': { if (m.k !== 'master') need(m.k === 'tts' ? 'tts' : 'sound'); ctl(); const v = Math.max(0, Math.min(1.5, Number(m.v) || 0)); if (m.k === 'master') { if (!c.rights.has('sound')) need('tts'); s.mixer.masterVol = v; } else if (m.k === 'tts') s.mixer.ttsVol = v; else s.mixer.sfxVol = v; s.emitQueue(); return; }
       case 'fx': { if (!c.rights.has('sound')) need('tts'); ctl(); s.fxCtl({ do: str(m.do, 10), v: m.v }); return; }

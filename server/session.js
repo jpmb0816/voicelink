@@ -2,10 +2,25 @@
 // One voice session = one bot in one guild.
 const OpusScript = require('opusscript');
 const { Mixer, FRAME } = require('./mixer');
+const { Vad } = require('./vad');
 const tts = require('./tts');
 const stt = require('./stt');
 const { q } = require('./db');
-const PROMPT = { auto: 'Usapan sa Taglish: Kumusta, tara na, okay lang, salamat.', tl: 'Kumusta kayo, salamat po.', en: undefined };
+const { PROMPT } = stt;
+const clips = require('./clips');
+
+// Speech-band filter (250 Hz–3.5 kHz) for voice detection only: 2 cheap biquads, audio itself is untouched
+function bqc(type, f, q = 0.707) { const w = 2 * Math.PI * f / 48000, a = Math.sin(w) / (2 * q), c = Math.cos(w), a0 = 1 + a;
+  const b = type === 'hp' ? [(1 + c) / 2, -(1 + c), (1 + c) / 2] : [(1 - c) / 2, 1 - c, (1 - c) / 2];
+  return [b[0] / a0, b[1] / a0, b[2] / a0, -2 * c / a0, (1 - a) / a0]; }
+const BQ_HP = bqc('hp', 250), BQ_LP = bqc('lp', 3500);
+function biq(k, z, x) { const y = k[0] * x + k[1] * z[0] + k[2] * z[1] - k[3] * z[2] - k[4] * z[3]; z[1] = z[0]; z[0] = x; z[3] = z[2]; z[2] = y; return y; }
+
+// Normalized autocorrelation peak over voice pitch lags (8 kHz signal, 80-400 Hz): ~1 = periodic voice, ~0 = noise/clicks
+function pitch(x) { let best = 0, lag = 0;
+  for (let l = 20; l <= 100; l++) { let c = 0, e1 = 0, e2 = 0; for (let i = 0; i + l < x.length; i++) { c += x[i] * x[i + l]; e1 += x[i] * x[i]; e2 += x[i + l] * x[i + l]; }
+    const r = e1 && e2 ? c / Math.sqrt(e1 * e2) : 0; if (r > best) { best = r; lag = l; } }
+  return { p: best, lag }; }
 
 class Session {
   constructor(bot, guildId) {
@@ -22,6 +37,7 @@ class Session {
     this.captions = { on: false, lang: 'auto' }; this.cap = new Map();
     this.reconnects = 0; this.rejoining = false; this.since = null;
     this.mixer = new Mixer((stream) => this.bot.voicePlay(this, stream));
+    this.mixer.onDuck = (g, why) => this.bot.hub.toGuild(this.bot.id, this.guildId, { t: 'duck', g: Math.round(g * 100) / 100, why });
   }
   idx(uid) { if (!this.uidx.has(uid)) this.uidx.set(uid, this.uidx.size + 1); return this.uidx.get(uid); }
 
@@ -38,6 +54,11 @@ class Session {
     if (force && c.role === 'owner') { this.bot.log(`${c.acct.username} took control from ${l.username}`); this.bot.emitEvent?.('control.takeover', { guildId: this.guildId, by: c.acct.username, from: l.username }); this.lock = null; return this.claim(c); }
     return `In use by ${l.username} (${l.device}) in ${this.where()}`;
   }
+  isBot(u) { // own bot, any VoiceLink bot, or any Discord bot user
+    const c = this.bot.client; if (u === c?.user?.id) return true;
+    for (const b of this.bot.hub.bots.values()) if (b.client?.user?.id === u) return true;
+    return !!(c?.users.cache.get(u)?.bot || c?.guilds.cache.get(this.guildId)?.voiceStates.cache.get(u)?.member?.user?.bot);
+  }
   release(accountId) { if (this.lock && (!accountId || this.lock.accountId === accountId)) { this.lock = null; this.talker = null; this.bot.emitRoom(this.guildId); } }
   where() { return this.bot.where(this.guildId, this.channelId); }
 
@@ -48,6 +69,7 @@ class Session {
     this.channelId = channelId; this.bot.saveVoice?.(this.guildId, channelId);
     this.bot.log(`${by} ${moved ? 'moved bot to' : 'joined'} ${this.where()}`);
     this.bot.emitRoom(this.guildId); this.bot.emitGuilds();
+    clips.onJoin(this);
     this.bot.emitEvent?.('bot.join', { guildId: this.guildId, channelId, by });
   }
   leave(by) {
@@ -56,12 +78,13 @@ class Session {
     this.cleanup();
   }
   cleanup() {
+    clips.end(this);
     this.bot.saveVoice?.(this.guildId, null); this.since = null; this.rejoining = false;
     if (this.channelId) this.bot.emitEvent?.('bot.leave', { guildId: this.guildId, channelId: this.channelId });
     this.channelId = null; this.talker = null; this.lock = null; this.follow = null;
     this.queue.length = 0; this.music = null; this.mixer.stopClips(); this.mixer.mic.length = 0;
     this.cap.clear(); this.captions.on = false;
-    this.speaking.clear(); for (const d of this.decoders.values()) d.delete?.(); this.decoders.clear();
+    this.speaking.clear(); for (const t of this.spkT?.values() || []) clearTimeout(t); this.spkT?.clear(); this.vad?.clear(); this.bpf?.clear(); this.ai?.clear(); for (const d of this.decoders.values()) d.delete?.(); this.decoders.clear();
     this.bot.emitRoom(this.guildId); this.bot.emitGuilds();
   }
   setSelf({ mute, deaf }, by) {
@@ -75,13 +98,40 @@ class Session {
 
   // Incoming Discord opus packet from a user -> mono PCM to listeners
   onOpus(uid, packet) {
+    if (!this.botIds) this.botIds = new Map();
+    let isB = this.botIds.get(uid); if (isB === undefined) this.botIds.set(uid, isB = this.isBot(uid));
     let d = this.decoders.get(uid);
     if (!d) { d = new OpusScript(48000, 2); this.decoders.set(uid, d); }
     let pcm;
     try { pcm = d.decode(packet); } catch { return; }
+    if (!isB) clips.push(this, uid, packet);
     const n = Math.min(FRAME, pcm.length / 4), out = Buffer.alloc(3 + n * 2);
     out[0] = 1; out.writeUInt16LE(this.idx(uid), 1);
     for (let i = 0; i < n; i++) out.writeInt16LE((pcm.readInt16LE(i * 4) + pcm.readInt16LE(i * 4 + 2)) >> 1, 3 + i * 2);
+    // Lite VAD: voice = loud vs. this user's adaptive noise floor for 3+ frames (60 ms); ignores steady hum/fans
+    // Voice detector: speech-band energy vs. this user's noise floor + speech-band share + pitch (periodicity 80-400 Hz)
+    const flt = this.bot.settings?.voiceFilter !== false, bp = (this.bpf ||= new Map()).get(uid) || this.bpf.set(uid, [new Float64Array(4), new Float64Array(4)]).get(uid);
+    let e = 0, eAll = 0; const ds = new Float32Array(Math.floor(n / 6));
+    for (let i = 0; i < n; i++) { const r = out.readInt16LE(3 + i * 2), x = biq(BQ_HP, bp[0], biq(BQ_LP, bp[1], r)); eAll += r * r; e += x * x; if (i % 6 === 0 && i / 6 < ds.length) ds[i / 6] = x; }
+    const rms = Math.sqrt((flt ? e : eAll) / (n || 1)), v = (this.vad ||= new Map()).get(uid) || { floor: rms || 100, hist: 0 };
+    v.floor = rms < v.floor ? v.floor * 0.9 + rms * 0.1 : v.floor * 0.995 + rms * 0.005; // falls fast, rises slowly
+    let voiced = rms > Math.max(250, v.floor * 2.5);
+    if (flt && Vad.ready()) { // AI speech detector decides (loudness gate above keeps it idle on silence)
+      const ai = (this.ai ||= new Map()).get(uid) || this.ai.set(uid, new Vad()).get(uid);
+      if (rms > Math.max(120, v.floor * 1.5)) { const mono = new Int16Array(n); for (let i = 0; i < n; i++) mono[i] = out.readInt16LE(3 + i * 2); ai.push(mono, n); } else ai.prob *= 0.5;
+      voiced = voiced && ai.prob > 0.6;
+    } else if (voiced && flt) { // most energy in voice band + periodic (pitch) + pitch moves smoothly + loudness fluctuates like syllables
+      const pk = pitch(ds), stable = v.lag && Math.abs(pk.lag - v.lag) <= 8;
+      v.env = (v.env || []).concat(rms).slice(-40); const mean = v.env.reduce((p, q) => p + q, 0) / v.env.length;
+      const mod = Math.sqrt(v.env.reduce((p, q) => p + (q - mean) ** 2, 0) / v.env.length) / (mean || 1); // ~0 for steady tones/beeps
+      voiced = e / (eAll || 1) > 0.4 && pk.p > 0.5 && (stable || pk.p > 0.75) && (v.env.length < 10 || mod > 0.18);
+      v.lag = pk.p > 0.5 ? pk.lag : 0;
+    } else if (flt) { v.env = (v.env || []).concat(rms).slice(-40); v.lag = 0; }
+    v.hist = ((v.hist << 1) | (voiced ? 1 : 0)) & 31; this.vad.set(uid, v); // last 5 frames (100 ms)
+    v.hits = (v.hist & 1) + (v.hist >> 1 & 1) + (v.hist >> 2 & 1) + (v.hist >> 3 & 1) + (v.hist >> 4 & 1);
+    if (v.hits >= 3 && !isB && this.bot.settings?.duckTalk !== false) this.mixer.lastTalk = Date.now(); // real voice -> duck music
+    if (!this.speaking.has(uid)) this.setSpeaking(uid, true); // green ring: any audio from Discord
+    clearTimeout(this.spkT?.get(uid)); (this.spkT ||= new Map()).set(uid, setTimeout(() => { this.spkT.delete(uid); this.setSpeaking(uid, false); }, 500));
     this.bot.hub.audio(this.bot.id, this.guildId, out);
     if (this.captions.on) this.capPush(uid, out.subarray(3));
   }
@@ -117,7 +167,7 @@ class Session {
   setSpeaking(uid, on) {
     if (!on && this.cap.has(uid)) this.capFlush(uid);
     if (on === this.speaking.has(uid)) return;
-    on ? this.speaking.add(uid) : this.speaking.delete(uid); this.mixer.talk = [...this.speaking].some((u) => u !== this.bot.client?.user?.id && !this.bot.client?.users.cache.get(u)?.bot);
+    on ? this.speaking.add(uid) : this.speaking.delete(uid);
     this.bot.hub.toGuild(this.bot.id, this.guildId, { t: 'speaking', id: uid, on });
   }
 
@@ -147,7 +197,7 @@ class Session {
       if (item.text) input = (await tts.synth(item.text, item)).stream;
       if (item.cancel) { input?.destroy?.(); throw 0; }
       const ss = item.ss || 0; delete item.ss;
-      const pr = this.mixer.playClip(input, { label: item.label, tts: !!item.text, ss }); this.curClip = this.mixer.clips[this.mixer.clips.length - 1];
+      const pr = this.mixer.playClip(input, { label: item.label, tts: !!item.text, ss, max: item.max }); this.curClip = this.mixer.clips[this.mixer.clips.length - 1];
       const clip = await pr; this.emitQueue(); // duration now known
       await new Promise((r) => { const t = setInterval(() => { if (item.cancel || !this.mixer.clips.includes(clip)) { clearInterval(t); r(); } }, 40); });
       this.remember(item); this.history.length = Math.min(this.history.length, this.lim('hist'));
@@ -220,7 +270,7 @@ class Session {
     else if (m.do === 'clear') Q.length = 0;
     this.emitQueue();
   }
-  musicState() { if (!this.music) return null; const c = this.mixer.musicClip(); return { label: this.music.label, yt: this.music.yt, repeat: this.repeat || 'off', dur: this.music.dur || 0, pos: (c?.played || 0) * 0.02, paused: !!c?.paused, vol: this.mixer.musicVol, queue: (this.musicQ || []).map((x) => x.label) }; }
+  musicState() { if (!this.music) return null; const c = this.mixer.musicClip(); return { label: this.music.label, yt: this.music.yt, repeat: this.repeat || 'off', duckTalk: this.bot.settings?.duckTalk !== false, dur: this.music.dur || 0, pos: (c?.played || 0) * 0.02, paused: !!c?.paused, vol: this.mixer.musicVol, queue: (this.musicQ || []).map((x) => x.label) }; }
   lim(k) { const st = this.bot.settings || {}; return k === 'hist' ? Number(st.histLimit) || 15 : Number(st.queueLimit) || 100; }
   saveState() { clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 1000); }
   saveNow() { clearTimeout(this._sv); { const clean = (x) => { const { id, cancel, add, ...c } = x; return c; };

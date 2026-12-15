@@ -2,6 +2,8 @@
 
 Web panel for Discord voice bots. Hear a voice room live, talk into it from your browser, send TTS (English, Tagalog, Taglish), and control the bot from the web or with `/vl` commands. Supports multiple accounts and multiple bots.
 
+Project status, pending work and technical details: **[PROJECT.md](PROJECT.md)**.
+
 ## Requirements
 - Node.js 22.5+ and ffmpeg (`sudo apt install ffmpeg`)
 - Internet access from the server (Discord + Edge neural TTS)
@@ -19,6 +21,7 @@ By hand: `npm install && npm start`. Full run/stop/restart/troubleshooting guide
 3. In VoiceLink, click **Add bot**, paste the token, then open **Bot settings → Open invite link** to add it to a server.
 
 ## Features
+- **Auto music turn-down**: music lowers while a real person talks (AI speech detector, Silero VAD in `models/`, run via `onnxruntime-node`) or a TTS/sound plays; live level graph and on/off switch under the music player. Settings: Bot settings → Voice detection.
 - **Music** (Music tab): YouTube search (songs or playlists), paste YouTube / Spotify links (track, album, playlist; Spotify plays the YouTube match). Player with timeline, pause, ±10 s, previous/next, shuffle, repeat, volume, queue, private preview and "Listen privately" ↔ "Broadcast". Music ducks when people talk or TTS/sounds play.
 - **TTS** (TTS tab): Edge neural voices for English, Tagalog, Taglish; recent TTS, saved phrases, "Add to soundboard".
 - **Soundboards** (Sounds tab): Most used, Recent, Custom (upload, MyInstants, Freesound, direct link), This server and Discord defaults (played by Discord's real soundboard; locked sounds shown). Custom sounds have a player with timeline, pause, ±5 s, repeat, volume.
@@ -42,6 +45,24 @@ These work for the Discord app owner, members with Manage Server, and users or r
 - Optional: keep the screen awake. The connection reconnects by itself.
 - Server: `deploy/voicelink.service` (systemd). Copy the app to `/opt/voicelink`, create the `voicelink` user, then run `sudo systemctl enable --now voicelink`.
 
+## Clips and recording
+- **Clips** tab: turn on clip mode to save the last 30 s to 5 min, or record everyone for up to 1 hour. Each person is saved as a separate track. The bot posts a notice in the room chat.
+- In the editor: mute, solo, volume and noise suppression per person, trim, export (MP3, WAV, OGG, FLAC, M4A), add to the soundboard, or transcribe with speaker names (needs faster-whisper, see below).
+- Recordings and the clip buffer survive a server restart: the recording continues in the same clip once the bot is back in the same channel (the restart itself is silent). If it is not back within 10 minutes, what was recorded is saved.
+- Pick the transcription model (Tiny to Large v3 Turbo) in the Clips tab. Admins only; it applies to the whole server, live captions included. Bigger models are too slow for live captions on a Pi.
+- A transcription can be paused, resumed later (also after a restart) or stopped.
+- Clips are deleted after 7 days unless kept. They are not part of backups. Only owners have the `record` right until they grant it.
+
+- `/vl clip [seconds]` saves the last moments (clip mode must be on) and posts the MP3. The editor can also post to any text channel (the bot needs Attach Files).
+- Search finds words in transcribed clips. **Skip silence** cuts quiet parts.
+- **Recording and storage**: turn recording off for the server or for one person, and set a size limit. Anyone can use `/vl recordme allow:False` to never be recorded; only they can undo it.
+
+## Entrance sounds and hotkeys
+**Sounds** tab: **Entrance sounds** plays a sound when someone joins. In **Edit**, give a sound a hotkey: one letter or number, active only while the page is focused and you are not typing. Hotkeys are stored in the browser.
+
+## Copy sounds to another bot
+**Sounds** tab: press **Select**, pick sounds (or Select all), then **Copy to bot**. You need the `sound` right on both bots. Copies are independent; sounds already there are skipped.
+
 ## Live captions
 - Install on the server: `pip install faster-whisper`. The first time captions turn on, the model downloads (STT_MODEL=tiny|base|small, default base; STT_THREADS=4 on a Pi 5). Set STT=0 to disable.
 - Turn captions on in the **Captions** tab. Choose Auto (Taglish), English or Tagalog. The bot posts a notice in the room chat when captions turn on. Transcripts are kept 30 days, and you can search them or export them as .txt.
@@ -56,7 +77,7 @@ These work for the Discord app owner, members with Manage Server, and users or r
 - Webhooks send POST JSON `{event, bot, ts, data}` with `X-VoiceLink-Signature: sha256=HMAC(secret, body)`. Events: member.join/leave, bot.join/leave, control.takeover, caption, command, schedule.run. Webhooks can call local addresses (for Home Assistant), so only add URLs you trust.
 
 ## Permissions
-When sharing, use the Controller or Listener preset, or pick exact rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, captions.
+When sharing, use the Controller or Listener preset, or pick exact rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, captions, record (never included in a preset).
 
 ## Audit log
 Every action from the web, Discord, the API, schedules and the system is saved with the actor, device and IP for 90 days. Bot owners see it in the **Log** tab and admins see all of it on the Admin page. Both can export to CSV.

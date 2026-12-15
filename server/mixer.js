@@ -1,5 +1,7 @@
 'use strict';
 // Mixes mic + clip sources into 20ms Opus frames for @discordjs/voice.
+// Keep music lowered this long after the last detected voice frame (no pumping between words)
+const TALK_HOLD = 1500;
 const { Readable } = require('stream');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -38,7 +40,10 @@ class Mixer {
   }
   endStream() { if (this.stream) { this.stream.destroy(); this.stream = null; } }
   frame() {
-    const m = this.mic.shift(), out = this.stereo, duck = !!m || this.talk || this.clips.some((c) => !c.music && !c.paused && (!c.done || c.frames.length)); const g = this.g = (this.g ?? 1) + ((duck ? 0.25 : 1) - (this.g ?? 1)) * (duck ? 0.3 : 0.08);
+    const m = this.mic.shift(), out = this.stereo, duck = !!m || Date.now() - (this.lastTalk || 0) < TALK_HOLD || this.clips.some((c) => !c.music && !c.paused && (!c.done || c.frames.length)); const g = this.g = (this.g ?? 1) + ((duck ? 0.25 : 1) - (this.g ?? 1)) * (duck ? 0.3 : 0.08); const nw = Date.now();
+    if (this.onDuck && this.musicClip?.() && (Math.abs(g - (this.gSent ?? 1)) > 0.03 || (g !== this.gSent && Math.abs(g - (duck ? 0.25 : 1)) < 0.01)) && nw - (this.gT || 0) > 100) {
+      this.gSent = g; this.gT = nw; this.onDuck(g, !duck ? '' : m ? 'mic' : nw - (this.lastTalk || 0) < TALK_HOLD ? 'voice' : 'sound');
+    }
     for (let i = 0; i < FRAME; i++) {
       let v = m ? m[i] * this.micVol : 0;
       for (const c of this.clips) { if (c.paused) continue; const f = c.frames[0]; if (f) v += f[i] * this.clipVol * (c.music ? this.musicVol * g : c.tts ? this.ttsVol : this.sfxVol); }
@@ -78,4 +83,4 @@ class Mixer {
   stopMusic() { for (const c of this.clips) if (c.music) { c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter((c) => !c.done); }
   destroy() { this.stopClips(); this.endStream(); this.enc.delete?.(); }
 }
-module.exports = { Mixer, FRAME };
+module.exports = { Mixer, FRAME, FFMPEG };
