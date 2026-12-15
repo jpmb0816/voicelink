@@ -34,14 +34,6 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
 
 ## 2. Pending
-### Waiting for a decision
-- [ ] **Synced lyrics** (proposed 2026-12-16, not started)
-  - A bot can't share its screen: Discord doesn't allow it, and using a normal account as a bot risks a ban.
-  - Proposed: (1) a live lyrics message in the voice channel chat, plus (2) a full-screen karaoke page in the Music tab. Possible later: (3) a Discord Activity, which needs a public web address.
-  - Source: LRCLIB (free, timestamps per line). The song title, artist and length would be sent to it. The button shows only when timed lyrics exist.
-  - Sync follows the bot's playback position, with − / + buttons for YouTube versions that have a different intro.
-  - Open question: do chat lyrics start by themselves or only when someone turns them on? (Suggested: only when turned on.)
-
 ### To do
 - [ ] Try the "Not checked yet" list above in a real call. Start with `/vl clip`: it covers capture, export and posting.
 - [ ] Give the bot **Attach Files** in channels where clips are posted.
@@ -51,6 +43,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - [ ] **The background service ignores `.env`.** The systemd unit sets only `PORT` and runs `node server/index.js`, which doesn't read the file (`npm start` does). It causes no harm today, because `.env` holds only the port. But a Freesound key, backup folder or transcription setting added there would do nothing. Fix: add `EnvironmentFile=-/home/jpmb0816/programming/voicelink/.env` to the unit, then daemon-reload and restart. Don't set a new `VL_SECRET` on an existing install: saved bot tokens would stop decrypting.
 
 ### Skipped or parked by choice
+- Synced lyrics: parked 2026-12-16. Bots can't share a screen. If it comes back: a live lyrics message in chat plus a full-screen page in the Music tab, using LRCLIB for timed lyrics, following the playback position, with − / + timing buttons.
 - Stronger noise removal: skipped.
 - More transcription work: parked. Leave it as it is for now.
 
@@ -207,7 +200,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **v3**: backups, sessions and 2FA, health and auto-rejoin.
 - **v4** (about 2026-12-13 to 15): music and Spotify, soundboards and sound import, volumes, chat tab, speech-based music lowering, saved state.
 - **v5** (2026-12-15): clips and recording, editor, transcription controls, copying sounds between bots, `/vl clip` and `recordme`, post to Discord, transcript search, skip silence, storage, entrance sounds, hotkeys, twitching fix.
-- **2026-12-16**: this file rewritten; lyrics proposed.
+- **2026-12-16**: this file rewritten; lyrics proposed, then parked.
 
 ---
 
