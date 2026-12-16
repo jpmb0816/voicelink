@@ -119,7 +119,19 @@ class Hub {
       case 'tts': { need('tts'); ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); const text = str(m.text, 500).trim(); if (!text) throw new Error('Type something.');
         s.enqueue({ text, lang: str(m.lang, 10), voice: str(m.voice, 64), rate: m.rate, label: text.slice(0, 60) }); b.log(`${by} queued TTS`); return; }
       case 'replay': { ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); const h = s.history[Number(m.i)]; need(h && h.text ? 'tts' : 'sound'); s.replay(Number(m.i)); b.log(`${by} replayed ${h.label}`); return; }
-      case 'dsound': { this.used(b.id, gid, 'discord', String(m.id), str(m.name, 40), { src: /^\d{5,25}$/.test(String(m.src)) ? String(m.src) : null, emoji: str(m.emoji, 8), emojiId: /^\d{5,25}$/.test(String(m.emojiId)) ? String(m.emojiId) : null }); need('sound'); ctl(); if (!/^\d{1,25}$/.test(String(m.id))) throw new Error('Bad sound.'); await b.playDiscordSound(gid, m.id, /^\d{5,25}$/.test(String(m.src)) ? m.src : null); /* real Discord soundboard: Discord plays it, no player controls */ b.log(`${by} played Discord sound ${str(m.name, 40)}`); return; }
+      case 'forget': { // clear recent: one item, or all of a kind
+        if (m.k === 'tts' || m.k === 'music') { need(m.k === 'tts' ? 'tts' : 'sound'); ctl(); s.forget(m.k, m.i == null ? null : Number(m.i), str(m.label, 500)); if (m.i == null) b.log(`${by} cleared recent ${m.k === 'tts' ? 'TTS' : 'music'}`); return; }
+        if (m.k !== 'custom' && m.k !== 'discord') throw new Error('Bad list.');
+        need('sound'); ctl(); // last=0 hides it from Recent; the play count stays for Most used
+        if (m.id == null) { q('UPDATE sound_uses SET last=0 WHERE bot_id=? AND guild_id=? AND kind=?').run(b.id, gid, m.k); b.log(`${by} cleared recent ${m.k === 'custom' ? 'sounds' : 'Discord sounds'}`); }
+        else q('UPDATE sound_uses SET last=0 WHERE bot_id=? AND guild_id=? AND kind=? AND ref=?').run(b.id, gid, m.k, str(m.id, 25));
+        return; }
+      case 'dsound': { this.used(b.id, gid, 'discord', String(m.id), str(m.name, 40), { src: /^\d{5,25}$/.test(String(m.src)) ? String(m.src) : null, emoji: str(m.emoji, 8), emojiId: /^\d{5,25}$/.test(String(m.emojiId)) ? String(m.emojiId) : null }); need('sound'); ctl(); if (!/^\d{1,25}$/.test(String(m.id))) throw new Error('Bad sound.');
+        if (m.native === false) { // locked for Discord's soundboard: play the file through the bot like a custom sound
+          if (!s.channelId) throw new Error('Join a voice channel first.');
+          const file = await require('./boards').discordFile(String(m.id)); ctl(); if (!s.channelId) throw new Error('Join a voice channel first.');
+          s.enqueue({ file, label: str(m.name, 40) || 'Discord sound', multi: !!m.multi }); b.log(`${by} played Discord sound ${str(m.name, 40)} (through the bot)`); return; }
+        await b.playDiscordSound(gid, m.id, /^\d{5,25}$/.test(String(m.src)) ? m.src : null); /* real Discord soundboard: Discord plays it, no player controls */ b.log(`${by} played Discord sound ${str(m.name, 40)}`); return; }
       case 'savesound': { need('sound'); const h = m.text ? { text: str(m.text, 500).trim(), lang: str(m.lang, 10), voice: str(m.voice, 64), rate: m.rate } : s.history[Number(m.i)]; if (!h || !h.text) throw new Error('Only TTS can be saved.');
         const boards = require('./boards'); boards.checkLimit(b.id);
         const { stream } = await require('./tts').synth(h.text, h); const parts = []; for await (const c of stream) parts.push(c);
@@ -134,7 +146,8 @@ class Hub {
         s.enqueue({ yt: m.id, label: str(m.title, 80), dur: Math.max(0, Number(m.dur) || 0), add: !!m.add, ss: Math.max(0, Math.min(7200, Number(m.ss) || 0)) | 0 }); b.log(`${by} played YouTube: ${str(m.title, 80)}`); return; }
       case 'sound': { need('sound'); ctl(); if (!s.channelId) throw new Error('Join a voice channel first.');
         const r = q('SELECT name,file FROM sounds WHERE id=? AND bot_id=?').get(Number(m.id), b.id); if (!r) throw new Error('Sound not found.'); this.used(b.id, gid, 'custom', String(m.id), r.name);
-        s.enqueue({ file: path.join(DATA, 'sounds', r.file), label: r.name }); b.log(`${by} played ${r.name}`); return; }
+        s.enqueue({ file: path.join(DATA, 'sounds', r.file), label: r.name, multi: !!m.multi }); b.log(`${by} played ${r.name}`); return; }
+      case 'stopone': { need('sound'); ctl(); const x = s.stopOne(str(m.id, 12)); if (x) b.log(`${by} stopped ${x.label}`); return; }
       case 'skip': if (!c.rights.has('sound')) need('tts'); ctl(); s.skip(); return;
       case 'stop': if (!c.rights.has('sound')) need('tts'); ctl(); s.stopAudio(by); return;
       case 'follow': { need('follow'); ctl(); s.follow = m.user ? str(m.user, 25) : null; b.log(`${by} ${s.follow ? 'set follow' : 'stopped follow'}`); b.emitRoom(gid); return; }

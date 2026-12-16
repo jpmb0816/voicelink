@@ -22,6 +22,7 @@ function pitch(x) { let best = 0, lag = 0;
     const r = e1 && e2 ? c / Math.sqrt(e1 * e2) : 0; if (r > best) { best = r; lag = l; } }
   return { p: best, lag }; }
 
+const MAX_LAYERS = 8; // sounds at the same time
 class Session {
   constructor(bot, guildId) {
     this.bot = bot; this.guildId = guildId;
@@ -184,9 +185,22 @@ class Session {
     if (this.queue.length >= 20) throw new Error('Queue is full (20).');
     item.id = Math.random().toString(36).slice(2, 9);
     if (item.yt) return item.add ? this.addMusic(item) : this.playMusic(item); // music plays in the background
-    if (this.playing) { this.playing.cancel = true; this.playing = null; this.curClip = null; this.ttsBusy = false; } // one at a time: new audio takes over at once
-    this.queue.length = 0; this.mixer.stopClips(true);
+    const { multi, keep } = item, it = this.playing, c = this.curClip; delete item.multi; delete item.keep;
+    this.layers = this.layers || []; // sounds playing under the newest one: [{ item, clip }]
+    if (multi && it && !it.text && c) { // play together
+      this.layers.push({ item: it, clip: c }); if (this.layers.length >= MAX_LAYERS) this.dropLayer(this.layers[0]);
+    } else { // takes over at once; keep = only the newest sound is replaced (restart, seek)
+      if (it) it.cancel = true;
+      if (keep) { if (c) this.mixer.stopClip(c); } else { for (const l of this.layers) l.item.cancel = true; this.layers = []; this.mixer.stopClips(true); }
+    }
+    this.playing = null; this.curClip = null; this.ttsBusy = false; this.queue.length = 0;
     this.queue.push(item); this.emitQueue(); this.drain();
+  }
+  dropLayer(l) { l.item.cancel = true; this.layers = this.layers.filter((x) => x !== l); this.mixer.stopClip(l.clip); }
+  stopOne(id) { // one sound; the rest keep playing
+    const l = this.layers?.find((x) => x.item.id === id);
+    if (l) this.dropLayer(l); else if (this.playing?.id === id) { this.playing.cancel = true; if (this.curClip) this.mixer.stopClip(this.curClip); } else return null;
+    this.emitQueue(); return l ? l.item : this.playing;
   }
   async drain() {
     if (this.ttsBusy || !this.queue.length || !this.channelId) return;
@@ -201,12 +215,17 @@ class Session {
       const clip = await pr; this.emitQueue(); // duration now known
       await new Promise((r) => { const t = setInterval(() => { if (item.cancel || !this.mixer.clips.includes(clip)) { clearInterval(t); r(); } }, 40); });
       this.remember(item); this.history.length = Math.min(this.history.length, this.lim('hist'));
-    } catch (e) { if (e) this.bot.log(`Audio error: ${e.message}`); }
-    if (this.playing !== item) return; // replaced by newer audio, which now owns the player
+    } catch (e) { if (e && !item.cancel) this.bot.log(`Audio error: ${e.message}`); }
+    if (this.playing !== item) { // newer audio owns the player
+      const n = this.layers?.length; if (n) { this.layers = this.layers.filter((l) => l.item !== item); if (this.layers.length !== n) this.emitQueue(); }
+      return;
+    }
     const again = this.fxLoop && !item.cancel && !item.text && !this.queue.length && this.channelId; this.curClip = null;
+    const next = !again && !this.queue.length && (this.layers = (this.layers || []).filter((l) => this.mixer.clips.includes(l.clip))).pop();
+    if (next) { this.playing = next.item; this.curClip = next.clip; return this.emitQueue(); } // a sound still playing takes the player
     this.playing = null; this.ttsBusy = false; if (again) { const { id, cancel, ...c } = item; this.queue.push(c); } this.emitQueue(); this.drain();
   }
-  stopAudio(by, all) { if (this.playing) this.playing.cancel = true; this.queue.length = 0; if (all) { this.music = null; this.musicQ = []; } this.mixer.stopClips(!all); this.bot.log(`${by} stopped audio`); this.emitQueue(); }
+  stopAudio(by, all) { if (this.playing) this.playing.cancel = true; for (const l of this.layers || []) l.item.cancel = true; this.layers = []; this.queue.length = 0; if (all) { this.music = null; this.musicQ = []; } this.mixer.stopClips(!all); this.bot.log(`${by} stopped audio`); this.emitQueue(); }
   skip() { this.mixer.stopClips(true); }
   playMusic(item, ss = 0) {
     if (!item.yt && item.sq) { // Spotify track: find it on YouTube first
@@ -230,14 +249,14 @@ class Session {
   fxCtl(m) {
     const c = this.curClip, it = this.playing;
     if (m.do === 'pause' && c) { c.paused = !c.paused; if (!c.paused) { c.out?.isPaused() && c.out.resume(); this.mixer.kick(); } } // wake the mixer on resume
-    else if (m.do === 'restart' && it) { const { id, cancel, ...x } = it; this.enqueue(x); return; }
+    else if (m.do === 'restart' && it) { const { id, cancel, ...x } = it; this.enqueue({ ...x, keep: true }); return; }
     else if ((m.do === 'seek' || m.do === 'jump') && it) { const d = c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 120, p = (c?.played || 0) * 0.02;
-      const t = Math.max(0, Math.min(d - 0.2, m.do === 'seek' ? Number(m.v) || 0 : p + (Number(m.v) || 0))); const { id, cancel, ...x } = it; x.ss = Math.round(t * 10) / 10; this.enqueue(x); return; }
+      const t = Math.max(0, Math.min(d - 0.2, m.do === 'seek' ? Number(m.v) || 0 : p + (Number(m.v) || 0))); const { id, cancel, ...x } = it; x.ss = Math.round(t * 10) / 10; x.keep = true; this.enqueue(x); return; }
     else if (m.do === 'loop') this.fxLoop = !this.fxLoop;
     this.emitQueue();
   }
   fxState() { const c = this.curClip, it = this.playing; if (!it) return { loop: !!this.fxLoop };
-    return { label: it.label, kind: it.text ? 'tts' : 'sound', paused: !!c?.paused, pos: (c?.played || 0) * 0.02, dur: c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 0, loop: !!this.fxLoop }; }
+    return { list: it.text ? [] : [...(this.layers || []).map((l) => l.item), it].map((x) => ({ id: x.id, label: x.label })), label: it.label, kind: it.text ? 'tts' : 'sound', paused: !!c?.paused, pos: (c?.played || 0) * 0.02, dur: c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 0, loop: !!this.fxLoop }; }
   async addYTPlaylist(list, add) {
     const pl = await require('./music').playlist(list), items = pl.items; if (!items.length) throw new Error('That playlist is empty or private.'); this.musicQ = this.musicQ || [];
     if (add && this.music) { this.musicQ.push(...items.slice(0, Math.max(0, this.lim('queue') - this.musicQ.length))); this.emitQueue(); }
@@ -280,6 +299,13 @@ class Session {
   vols() { return { tts: this.mixer?.ttsVol ?? 1, sfx: this.mixer?.sfxVol ?? 1, master: this.mixer?.masterVol ?? 1 }; }
   remember(item) { const k = (x) => x.yt || x.file || x.text; this.history = this.history.filter((x) => k(x) !== k(item)); this.history.unshift(item); }
   hist() { return this.history.map((h) => ({ label: h.label, tts: !!h.text, text: h.text || undefined, kind: h.yt ? 'music' : h.text ? 'tts' : 'sound' })); }
+  // Remove one recent item (i + label, so a list that moved meanwhile never loses the wrong one) or all of a kind.
+  forget(kind, i, label) {
+    const of = (h) => (h.yt ? 'music' : h.text ? 'tts' : 'sound');
+    if (i == null) this.history = this.history.filter((h) => of(h) !== kind);
+    else { const h = this.history[i]; if (!h || of(h) !== kind || h.label !== label) throw new Error('The list changed. Try again.'); this.history.splice(i, 1); }
+    this.emitQueue();
+  }
   replay(i) { const h = this.history[i]; if (!h) throw new Error('Not in history.'); const { id, cancel, add, ...c } = h; this.enqueue(c); return h; }
   state() {
     return { channelId: this.channelId, selfMute: this.selfMute, selfDeaf: this.selfDeaf, follow: this.follow,

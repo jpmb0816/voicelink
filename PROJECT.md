@@ -64,11 +64,12 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - Timeline, ±10 s, previous / next, shuffle, repeat, queue, volume, private listening.
 - Music lowers while a person talks or a TTS / sound plays (Silero speech detector), with a live level graph.
 
-**TTS**: English, Tagalog, Taglish neural voices; recent list, saved phrases, save as sound.
+**TTS**: English, Tagalog, Taglish neural voices; recent list (remove one or clear all; same for music and sounds), saved phrases, save as sound.
 
 **Sounds**
 - Custom boards, favourites, most used, recent, Discord's own soundboard.
 - Add by upload, MyInstants, Freesound (needs a key) or direct link.
+- Sort by name or age, or drag into your own order (custom boards, Discord sounds, saved phrases). Layout profiles are per account and bot; the selected one is remembered per browser.
 - Select several and copy to another bot.
 - Entrance sound per person: first 10 s, at most once a minute, never interrupts another sound.
 - Hotkeys: one letter or number, only while the page is focused, not typing and no dialog open. Saved per browser.
@@ -95,6 +96,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Bots per account | 10 |
 | Voice rooms | One per bot per server (Discord's rule) |
 | Sounds / boards per bot | 200 / 30 |
+| Layout profiles per account and bot | 20 |
 | Sound upload or import | 3 MB |
 | Clip added as a sound | 120 s |
 | Clip buffer / recording | 5 min / 1 hour |
@@ -154,6 +156,7 @@ Stored in `data/` (not in git): `voicelink.db`, `secret.key`, `sounds/`, `clips/
 | `accounts`, `sessions`, `settings` | Accounts, logins, server-wide settings |
 | `bots`, `shares`, `cmd_perms`, `sess_state` | Bots (encrypted token), sharing, `/vl` access, state restored after a restart |
 | `sounds`, `boards`, `board_items`, `sound_favs`, `sound_uses`, `entrances` | Sounds and how they are used |
+| `layouts` | Layout profiles: sort and order per view. Phrases are stored only as hashes |
 | `clips`, `clip_mode`, `clip_off`, `rec_out` | Clips with edits and transcripts; clip mode on; recording off; people opted out |
 | `transcripts` | Live captions |
 | `schedules`, `api_keys`, `webhooks`, `audit` | As named |
@@ -201,6 +204,9 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **v4** (about 2026-12-13 to 15): music and Spotify, soundboards and sound import, volumes, chat tab, speech-based music lowering, saved state.
 - **v5** (2026-12-15): clips and recording, editor, transcription controls, copying sounds between bots, `/vl clip` and `recordme`, post to Discord, transcript search, skip silence, storage, entrance sounds, hotkeys, twitching fix.
 - **2026-12-16**: this file rewritten; lyrics proposed, then parked; terms and privacy policy updated for recording and linked in the app.
+- **2026-12-16**: sorting, drag and drop and layout profiles for sounds, Discord sounds and saved phrases.
+- **2026-12-16**: remove one or clear all in Recent (TTS, music, sounds, Discord sounds). Sound play counts stay for Most used.
+- **2026-12-17**: sounds can overlap (up to 8) and stop one by one; locked Discord sounds play through the bot (both have a toggle).
 
 ---
 

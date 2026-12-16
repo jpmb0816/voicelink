@@ -79,6 +79,7 @@ class Mixer {
     });
   }
   stopClips(keepMusic) { for (const c of this.clips) if (!(keepMusic && c.music)) { c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter((c) => !c.done); }
+  stopClip(c) { c.proc?.kill(); c.frames.length = 0; c.done = true; this.clips = this.clips.filter((x) => x !== c); }
   musicClip() { return this.clips.find((c) => c.music); }
   stopMusic() { for (const c of this.clips) if (c.music) { c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter((c) => !c.done); }
   destroy() { this.stopClips(); this.endStream(); this.enc.delete?.(); }

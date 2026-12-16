@@ -233,3 +233,7 @@ progress{height:6px;border:0;border-radius:3px;background:var(--p3);accent-color
 #side{scrollbar-gutter:stable}.duckbox label{white-space:nowrap;flex:none}.duckbox .row{min-height:22px}
 .player .tnum,.vols .tnum{min-width:34px;text-align:center;flex:none;font-variant-numeric:tabular-nums}
 #side .meter{width:100%}.meter div{height:100%;background:var(--acc)}details summary{cursor:pointer;font-weight:600}
+.laybar{display:flex;flex-direction:column;gap:6px}.laybar .row>*{min-width:0}.laybar select{min-height:0;height:32px;padding:0 8px;font-size:13px}.laybar .row>.btn:last-child{flex:none}
+.arr{cursor:grab;user-select:none;-webkit-user-select:none}.arr .dsplay{cursor:inherit}.dscard.arr{border-style:dashed}.arr.drag{cursor:grabbing;opacity:.6;outline:2px solid var(--acc)}
+.dhandle{display:grid;place-items:center;width:36px;height:36px;color:var(--mut);touch-action:none;flex:none}.dscard .dhandle{position:absolute;top:0;right:0}
+.dsrm{top:auto;bottom:2px;left:2px;min-height:0;width:26px;height:24px;padding:0}

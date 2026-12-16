@@ -291,7 +291,7 @@ app.post('/api/bots/:id/sounds/import', need, botAccess('sound'), wrap(async (re
 }));
 app.get('/api/bots/:id/topsounds', need, botAccess('any'), (req, res) => {
   const L = q(`SELECT u.kind,u.ref,u.name,u.extra,u.n FROM sound_uses u LEFT JOIN sounds s ON u.kind='custom' AND s.id=CAST(u.ref AS INTEGER) AND s.bot_id=u.bot_id
-    WHERE u.bot_id=? AND u.guild_id=? AND (u.kind<>'custom' OR s.id IS NOT NULL) ORDER BY ${req.query.order === 'recent' ? 'u.last DESC' : 'u.n DESC, u.last DESC'} LIMIT 30`).all(req.bot.id, String(req.query.g || ''));
+    WHERE u.bot_id=? AND u.guild_id=? AND (u.kind<>'custom' OR s.id IS NOT NULL) ${req.query.order === 'recent' ? 'AND u.last>0 ORDER BY u.last DESC' : 'ORDER BY u.n DESC, u.last DESC'} LIMIT 30`).all(req.bot.id, String(req.query.g || ''));
   res.json(L.map((x) => ({ kind: x.kind, id: x.ref, name: x.name, n: x.n, ...JSON.parse(x.extra || '{}') })));
 });
 app.get('/api/bots/:id/dsounds', need, botAccess('any'), wrap(async (req, res) => { const b = hub.bots.get(req.bot.id); if (!b || b.status !== 'online') throw fail('Bot is offline.'); res.json(await b.discordSounds(String(req.query.g || ''))); }));

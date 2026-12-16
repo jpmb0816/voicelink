@@ -9,6 +9,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS boards(id INTEGER PRIMARY KEY, bot_id INTEGE
 CREATE TABLE IF NOT EXISTS board_items(board_id INTEGER REFERENCES boards(id) ON DELETE CASCADE, sound_id INTEGER REFERENCES sounds(id) ON DELETE CASCADE, PRIMARY KEY(board_id, sound_id));
 CREATE TABLE IF NOT EXISTS sound_favs(account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE, sound_id INTEGER REFERENCES sounds(id) ON DELETE CASCADE, PRIMARY KEY(account_id, sound_id));
 CREATE TABLE IF NOT EXISTS entrances(bot_id INTEGER REFERENCES bots(id) ON DELETE CASCADE, guild_id TEXT, user_id TEXT, sound_id INTEGER REFERENCES sounds(id) ON DELETE CASCADE, PRIMARY KEY(bot_id, guild_id, user_id));`);
+// Layout profiles: one account's own sort order per bot. data = { view: { sort, order: [keys] } }
+db.exec('CREATE TABLE IF NOT EXISTS layouts(id INTEGER PRIMARY KEY, account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE, bot_id INTEGER REFERENCES bots(id) ON DELETE CASCADE, name TEXT, data TEXT)');
+const MAX_LAYOUTS = 20, SORTS = ['def', 'custom', 'az', 'za', 'new', 'old'], VIEW = /^(all|fav|def|tts|b\d{1,12}|g\d{1,25})$/;
 for (const c of ['emoji', 'color']) if (!q('PRAGMA table_info(sounds)').all().some((x) => x.name === c)) db.exec(`ALTER TABLE sounds ADD COLUMN ${c} TEXT`);
 
 const tx = (fn) => { db.exec('BEGIN'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
@@ -74,6 +77,14 @@ function copySounds(from, to, ids, withBoards) {
 }
 
 // Entrance sound: first 10 s, once a minute per person, never cuts off something already playing.
+// Discord soundboard file, kept on disk so plays and replays are instant.
+async function discordFile(id) {
+  const dir = path.join(DATA, 'dsounds'), file = path.join(dir, id); if (fs.existsSync(file)) return file;
+  const r = await fetch(`https://cdn.discordapp.com/soundboard-sounds/${id}`, { signal: AbortSignal.timeout(10000) }).catch(() => null);
+  if (!r?.ok) throw new Error('Could not download this sound from Discord.');
+  const buf = Buffer.from(await r.arrayBuffer()), tmp = `${file}.${Date.now()}.tmp`;
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tmp, buf); fs.renameSync(tmp, file); return file;
+}
 function playEntrance(s, uid) {
   const r = q('SELECT s.name,s.file FROM entrances e JOIN sounds s ON s.id=e.sound_id WHERE e.bot_id=? AND e.guild_id=? AND e.user_id=?').get(s.bot.id, s.guildId, uid); if (!r) return;
   const m = (s.entT ||= new Map()), now = Date.now(); if (now - (m.get(uid) || 0) < 6e4) return; m.set(uid, now);
@@ -102,6 +113,24 @@ function routes(app, { need, botAccess, wrap, hub }) {
     else { if (!q('SELECT 1 FROM sounds WHERE id=? AND bot_id=?').get(Number(B.sound), req.bot.id)) throw new Error('Sound not found.'); q('INSERT OR REPLACE INTO entrances VALUES(?,?,?,?)').run(req.bot.id, g, u, Number(B.sound)); }
     res.json({ ok: true });
   }));
+  const L = '/api/bots/:id/layouts', any = [need, botAccess('any')];
+  const layouts = (req) => q('SELECT id,name,data FROM layouts WHERE account_id=? AND bot_id=? ORDER BY id').all(req.acct.id, req.bot.id).map((l) => ({ ...l, data: JSON.parse(l.data) }));
+  const layout = (req) => { const l = layouts(req).find((x) => x.id === Number(req.params.l)); if (!l) throw new Error('Profile not found.'); return l; };
+  const layName = (req, v, cur) => { const n = cleanName(v); if (layouts(req).some((x) => x.id !== cur && same(x.name) === same(n))) throw new Error(`A profile named "${n}" already exists.`); return n; };
+  const addLayout = (req, name, data) => Number(q('INSERT INTO layouts(account_id,bot_id,name,data) VALUES(?,?,?,?)').run(req.acct.id, req.bot.id, name, JSON.stringify(data)).lastInsertRowid);
+  app.get(L, any, wrap((req, res) => { if (!layouts(req).length) addLayout(req, 'Default', {}); res.json(layouts(req)); }));
+  app.post(L, any, wrap((req, res) => { // a new profile starts as a copy of "from"
+    const all = layouts(req); if (all.length >= MAX_LAYOUTS) throw new Error(`Limit is ${MAX_LAYOUTS} profiles.`);
+    res.json({ id: addLayout(req, layName(req, req.body?.name), all.find((x) => x.id === Number(req.body?.from))?.data || {}) });
+  }));
+  app.patch(L + '/:l', any, wrap((req, res) => { const l = layout(req); q('UPDATE layouts SET name=? WHERE id=?').run(layName(req, req.body?.name, l.id), l.id); res.json({ ok: true }); }));
+  app.put(L + '/:l/:view', any, wrap((req, res) => {
+    const l = layout(req), v = req.params.view, B = req.body || {};
+    if (!VIEW.test(v) || !SORTS.includes(B.sort) || !Array.isArray(B.order) || B.order.length > 500 || !B.order.every((k) => typeof k === 'string' && /^\w{1,25}$/.test(k))) throw new Error('Invalid arrangement.');
+    l.data[v] = { sort: B.sort, order: [...new Set(B.order)] }; if (Object.keys(l.data).length > 200) throw new Error('This profile is full.');
+    q('UPDATE layouts SET data=? WHERE id=?').run(JSON.stringify(l.data), l.id); res.json({ ok: true });
+  }));
+  app.delete(L + '/:l', any, wrap((req, res) => { const l = layout(req); if (layouts(req).length < 2) throw new Error('Keep at least one profile.'); q('DELETE FROM layouts WHERE id=?').run(l.id); res.json({ ok: true }); }));
   app.get('/api/bots/:id/boards', need, botAccess('any'), (req, res) => res.json(boards(req.bot.id)));
   app.post('/api/bots/:id/boards', need, botAccess('sound'), wrap((req, res) => {
     const B = req.body || {}, all = boards(req.bot.id); if (all.length >= MAX_BOARDS) throw new Error(`Limit is ${MAX_BOARDS} boards.`);
@@ -126,4 +155,4 @@ function routes(app, { need, botAccess, wrap, hub }) {
     const s = sound(req); q(req.body?.on ? 'INSERT OR IGNORE INTO sound_favs VALUES(?,?)' : 'DELETE FROM sound_favs WHERE account_id=? AND sound_id=?').run(req.acct.id, s.id); res.json({ ok: true });
   }));
 }
-module.exports = { list, checkLimit, addSound, playEntrance, routes };
+module.exports = { list, checkLimit, addSound, playEntrance, discordFile, routes };

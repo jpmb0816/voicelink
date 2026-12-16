@@ -23,8 +23,9 @@ By hand: `npm install && npm start`. Full run/stop/restart/troubleshooting guide
 ## Features
 - **Auto music turn-down**: music lowers while a real person talks (AI speech detector, Silero VAD in `models/`, run via `onnxruntime-node`) or a TTS/sound plays; live level graph and on/off switch under the music player. Settings: Bot settings → Voice detection.
 - **Music** (Music tab): YouTube search (songs or playlists), paste YouTube / Spotify links (track, album, playlist; Spotify plays the YouTube match). Player with timeline, pause, ±10 s, previous/next, shuffle, repeat, volume, queue, private preview and "Listen privately" ↔ "Broadcast". Music ducks when people talk or TTS/sounds play.
-- **TTS** (TTS tab): Edge neural voices for English, Tagalog, Taglish; recent TTS, saved phrases, "Add to soundboard".
-- **Soundboards** (Sounds tab): Most used, Recent, Custom (upload, MyInstants, Freesound, direct link), This server and Discord defaults (played by Discord's real soundboard; locked sounds shown). Custom sounds have a player with timeline, pause, ±5 s, repeat, volume.
+- **TTS** (TTS tab): Edge neural voices for English, Tagalog, Taglish; recent TTS (remove one or clear all), saved phrases, "Add to soundboard".
+- **Soundboards** (Sounds tab): Most used, Recent (remove one or clear all; play counts stay), Custom (upload, MyInstants, Freesound, direct link), This server and Discord defaults (played by Discord's real soundboard; locked sounds can play through the bot instead, with a toggle). Up to 8 sounds can play at once, each with its own stop button. Custom sounds have a player with timeline, pause, ±5 s, repeat, volume.
+- **Sorting and profiles**: sort your soundboards, Discord sounds and saved phrases by name or age, or press **Arrange** and drag them. Each profile keeps its own arrangement, per account and bot; pick one from the Profile menu. Changes save to the selected profile.
 - **Volumes**: master, music, TTS and soundboard, saved per server.
 - **Chat** (Chat tab): voice-channel chat or any text channel, replies, @mention picker (sent as user IDs), highlighted mentions. Loaded only while the tab is open.
 - **Saved across restarts**: recent history, music queue, current song position, volumes (limits in Bot settings).

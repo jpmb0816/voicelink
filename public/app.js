@@ -217,7 +217,7 @@ document.addEventListener('keydown', (e) => {
   if (e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.defaultPrevented || (typing(e) && !/^(checkbox|range)$/.test(e.target.type)) || !LS.get('hkon', true) || $('.modal') || (A.mode === 'ptt' && e.code === A.pttKey)) return;
   const x = HK_OK.test(e.code) && S.sounds?.find((s) => s.id === hkMap()[e.code]); if (!x || !can('sound')) return;
   e.preventDefault(); if (!S.room?.channelId) return toast('Join a voice channel first', true);
-  monitor(`/api/bots/${S.botId}/sounds/${x.id}/file`); act('sound', { id: x.id }).catch(errT);
+  monitor(`/api/bots/${S.botId}/sounds/${x.id}/file`, x.name); act('sound', { id: x.id, multi: LS.get('multi', true) }).catch(errT);
 });
 function hkField(x) { // returns the button; .commit() stores the choice
   let code = hkOf(x.id) || null; const txt = () => (code ? hkName(code) : 'None');
@@ -442,7 +442,7 @@ function renderTabs() {
   $('#mtabs')?.replaceChildren(...mk(true)); $('#stabs')?.replaceChildren(...mk(false));
 }
 function setTab(k, mobile) {
-  if (k === 'room' || k === 'channels') S.mv = k; else { S.tab = k; S.mv = 'side'; if (S.tab !== 'chat' && S.chatKey) { act('chatClose').catch(() => {}); S.chatKey = null; } if (k === 'chat') openChat(); if (k === 'sounds') { loadSounds(); DS = null; TOP = null; REC = null; } if (k === 'tts') loadSounds().then(renderQueue); if (k === 'access') loadPerms(); if (k === 'captions') loadCaps(); if (k === 'clips') loadClips(); if (k === 'sched') loadSched(); if (k === 'integ') loadInteg(); }
+  ARR = null; if (k === 'room' || k === 'channels') S.mv = k; else { S.tab = k; S.mv = 'side'; if (S.tab !== 'chat' && S.chatKey) { act('chatClose').catch(() => {}); S.chatKey = null; } if (k === 'chat') openChat(); if (k === 'sounds') { loadSounds(); DS = null; TOP = null; REC = null; } if (k === 'tts') loadSounds().then(renderQueue); if (k === 'access') loadPerms(); if (k === 'captions') loadCaps(); if (k === 'clips') loadClips(); if (k === 'sched') loadSched(); if (k === 'integ') loadInteg(); }
   $('#body')?.setAttribute('data-v', S.mv); renderTabs(); renderSide();
 }
 
@@ -522,7 +522,7 @@ function nickModal() {
 
 // ---------- side panels ----------
 const keepFocus = (fn) => { const a = document.activeElement, lbl = a?.getAttribute?.('aria-label'), pos = a?.selectionStart; fn(); if (lbl && a.tagName === 'INPUT') { const n = document.querySelector(`input[aria-label="${CSS.escape(lbl)}"]`); if (n && n !== a) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } } };
-function renderSide() { keepFocus(renderSide0); }
+function renderSide() { if (!DRAG) keepFocus(renderSide0); }
 function renderSide0() {
   const el = $('#side'); if (!el) return;
   const f = { chat: chatPanel, tts: ttsPanel, sounds: soundsPanel, music: musicPanel, captions: capsPanel, clips: clipsPanel, sched: schedPanel, integ: integPanel, log: logPanel, access: accessPanel }[S.tab];
@@ -592,6 +592,80 @@ function chatPanel() {
     h('div', { class: 'composer' }, h('div', { class: 'hlwrap grow' }, hl, ta), h('button', { class: 'btn pri icon', 'aria-label': 'Send', onclick: send }, ic('send')))];
 }
 let VOICES = null;
+// ---------- sorting, drag and drop, layout profiles ----------
+let LAY = null, ARR = null, DRAG = false; // LAY: { bot, list }, ARR: the view being arranged
+const SORT_L = { custom: 'My order', def: 'Discord order', az: 'Name A–Z', za: 'Name Z–A', new: 'Newest first', old: 'Oldest first' };
+const layCur = () => { const l = LAY?.bot === S.botId ? LAY.list : []; return l.find((x) => x.id === LS.get('lay.' + S.botId, 0)) || l[0]; };
+const layView = (v) => layCur()?.data[v] || { order: [] };
+function loadLay(done) {
+  if (LAY?.bot === S.botId) return;
+  const bot = S.botId, my = LAY = { bot, list: [] }; ARR = null;
+  api(`/bots/${bot}/layouts`).then((l) => { if (LAY === my) { my.list = l; done(); } }).catch((e) => { if (LAY === my) errT(e); });
+}
+function setView(view, v) {
+  const l = layCur(); if (!l) return toast('Profiles are not loaded. Refresh the page.', true);
+  l.data[view] = v; api(`/bots/${S.botId}/layouts/${l.id}/${view}`, { method: 'PUT', body: v }).catch((e) => { LAY = null; errT(e); renderSide(); });
+}
+// Phrases stay in this browser; profiles only keep a short hash of each one.
+function phKey(s) { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ (a >>> 16), 2246822507) ^ (b >>> 13); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ (a >>> 13); return 'p' + (a >>> 0).toString(36) + '_' + (b >>> 0).toString(36); }
+const sndKey = (x) => String(x.id);
+// list comes in its default order; items missing from a saved order go last.
+function sorted(view, def, list, key = sndKey, name = (x) => x.name) {
+  const L = layView(view), m = ARR === view && L.order.length ? 'custom' : L.sort || def, r = [...list];
+  if (m === 'custom') { const at = new Map(L.order.map((k, i) => [k, i])), p = (x) => at.get(key(x)) ?? 1e9; return r.sort((a, b) => p(a) - p(b)); }
+  if (m === 'az' || m === 'za') return r.sort((a, b) => (m === 'az' ? 1 : -1) * name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' }));
+  if (m === 'def') return r;
+  if (view === 'tts') return m === 'old' ? r.reverse() : r;
+  return r.sort((a, b) => { const x = BigInt(a.id), y = BigInt(b.id), d = x < y ? -1 : x > y ? 1 : 0; return m === 'old' ? d : -d; });
+}
+function nameBox(title, value, fn) {
+  const i = h('input', { type: 'text', maxlength: 32, value, 'aria-label': 'Profile name', onkeydown: (e) => { if (e.key === 'Enter') go(); } });
+  const go = () => fn(i.value).then(() => close()).catch(errT);
+  const close = modal(title, h('label', { class: 'f' }, 'Name', i), [h('button', { class: 'btn', onclick: () => close() }, 'Cancel'), h('button', { class: 'btn pri', onclick: go }, 'Save')]);
+}
+function layBar(view, def, n, redraw) {
+  loadLay(redraw);
+  const cur = layCur(), on = ARR === view, L = layView(view), base = `/bots/${S.botId}/layouts`, bot = S.botId;
+  const use = (id) => { LS.set('lay.' + bot, id); ARR = null; redraw(); };
+  const reload = async (id) => { const l = await api(base); if (S.botId !== bot) return; LAY = { bot, list: l }; use(id); };
+  const menu = (e) => pop(e.currentTarget, [...LAY.list.map((l) => ({ icon: l === cur ? 'check' : 'list', label: l.name, fn: () => use(l.id) })), '-',
+    { icon: 'plus', label: 'Save as new profile', fn: () => nameBox('New profile', '', async (name) => { const r = await api(base, { method: 'POST', body: { name, from: cur.id } }); await reload(r.id); toast('Profile created'); }) },
+    { icon: 'tune', label: 'Rename profile', fn: () => nameBox('Rename profile', cur.name, async (name) => { await api(`${base}/${cur.id}`, { method: 'PATCH', body: { name } }); await reload(cur.id); }) },
+    LAY.list.length > 1 ? { icon: 'trash', label: 'Delete profile', danger: true, fn: async () => { if (await confirmBox(`Delete profile "${cur.name}"? Your sounds and phrases stay.`, 'Delete')) api(`${base}/${cur.id}`, { method: 'DELETE' }).then(() => reload(0)).catch(errT); } } : null]);
+  const modes = ['custom', ...(def === 'def' ? ['def'] : []), 'az', 'za', 'new', 'old'];
+  return h('div', { class: 'laybar' },
+    h('div', { class: 'row' }, h('button', { class: 'btn sm grow', disabled: !cur, 'aria-haspopup': 'menu', 'aria-label': `Profile: ${cur?.name || 'loading'}`, title: 'Profile. Profiles keep your own arrangement. Only you see them.', onclick: menu }, ic('user', 'sm'), h('span', { class: 'ell' }, cur?.name || '…')),
+      h('select', { class: 'grow', 'aria-label': 'Sort', disabled: !cur || on, onchange: (e) => { setView(view, { sort: e.target.value, order: L.order }); redraw(); } }, modes.map((m) => h('option', { value: m, selected: m === (on ? 'custom' : L.sort || def) }, SORT_L[m]))),
+      h('button', { class: 'btn sm' + (on ? ' pri' : ''), disabled: !cur || (!on && n < 2), 'aria-pressed': String(on), onclick: () => { ARR = on ? null : view; DSQ = ''; SEDIT = false; SSEL = null; redraw(); } }, ic('move', 'sm'), on ? 'Done' : 'Arrange')),
+    on ? h('div', { class: 'small mut' }, `Drag to reorder (on touch, use the handle), or focus an item and press the arrow keys. Saved to "${cur.name}".`) : null);
+}
+// Makes the [data-k] children of box reorderable. Neighbours move around the dragged item, so it is never detached.
+function arrangeable(box, view, redraw) {
+  const items = () => [...box.children].filter((c) => c.dataset.k);
+  const moveTo = (d, t) => { const L = items(), i = L.indexOf(d), j = L.indexOf(t); if (i < j) for (const x of L.slice(i + 1, j + 1)) box.insertBefore(x, d); else { let ref = d.nextSibling; for (const x of L.slice(j, i).reverse()) { box.insertBefore(x, ref); ref = x; } } };
+  const commit = () => {
+    const now = items().map((c) => c.dataset.k), has = new Set(now); let order = now;
+    if (view === 'tts') { let i = 0; order = layView(view).order.map((k) => (has.has(k) ? now[i++] : k)).concat(now.slice(i)).slice(0, 500); } // phrases saved on other devices keep their place
+    setView(view, { sort: 'custom', order });
+  };
+  box.addEventListener('dragstart', (e) => e.preventDefault());
+  box.addEventListener('keydown', (e) => {
+    const d = e.target.closest('[data-k]'), s = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!d || !s || DRAG) return; e.preventDefault();
+    const L = items(), t = L[L.indexOf(d) + s]; if (!t) return; moveTo(d, t); commit(); d.scrollIntoView({ block: 'nearest' });
+  });
+  box.addEventListener('pointerdown', (e) => {
+    const d = e.target.closest('[data-k]'); if (!d || DRAG || e.button || (e.pointerType !== 'mouse' && !e.target.closest('.dhandle'))) return;
+    let x = e.clientX, y = e.clientY, moved = false, raf; const id = e.pointerId; DRAG = true; d.classList.add('drag');
+    let sc = box; while (sc && !(sc.scrollHeight > sc.clientHeight && /auto|scroll/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+    const hit = () => { const t = document.elementFromPoint(x, y)?.closest('[data-k]'); if (t && t !== d && t.parentNode === box) { moveTo(d, t); moved = true; } };
+    const tick = () => { if (sc) { const r = sc.getBoundingClientRect(), top = Math.max(0, r.top), bot = Math.min(innerHeight, r.bottom), v = y < top + 48 ? -8 : y > bot - 48 ? 8 : 0; if (v) { const o = sc.scrollTop; sc.scrollTop += v; if (sc.scrollTop !== o) hit(); } } raf = requestAnimationFrame(tick); };
+    const mv = (m) => { if (m.pointerId !== id) return; if (!raf) raf = requestAnimationFrame(tick); x = m.clientX; y = m.clientY; hit(); };
+    const end = (m) => { if (m.pointerId !== id) return; cancelAnimationFrame(raf); removeEventListener('pointermove', mv); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); DRAG = false; d.classList.remove('drag'); if (moved && m.type === 'pointerup' && box.isConnected) commit(); redraw(); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+  });
+  return box;
+}
+const handle = () => h('span', { class: 'dhandle', 'aria-hidden': 'true' }, ic('move', 'sm'));
 const TTSS = Object.assign({ lang: 'auto', voice: '', rate: 0, text: '' }, LS.get('tts', {}));
 function ttsPanel() {
   if (!VOICES) api('/tts/voices').then((v) => { VOICES = v; if (S.tab === 'tts') renderSide(); }).catch(() => {});
@@ -611,9 +685,14 @@ function ttsPanel() {
   };
   const PH = LS.get('phr', []);
   const phrases = () => {
-    const box = h('div', { class: 'list' }), draw = () => box.replaceChildren(...(PH.length ? PH.map((t, i) => h('div', { class: 'li' }, h('button', { class: 'grow ell btn ghost sm', title: 'Speak in room', disabled: !ctl || !S.room?.channelId, onclick: () => speak(t) }, ic('play', 'sm'), h('span', { class: 'ell' }, t)),
-      can('sound') ? ib('music', 'Add to soundboard', () => saveTTS(t), 'ghost') : null, ib('x', 'Remove phrase', () => { PH.splice(i, 1); LS.set('phr', PH); draw(); renderSide(); }, 'ghost'))) : [h('div', { class: 'small mut' }, 'No saved phrases.')]));
-    draw(); modal('Saved phrases', box);
+    ARR = null; const wrap = h('div', { class: 'col' });
+    const draw = () => {
+      if (DRAG) return; const bar = layBar('tts', 'new', PH.length, draw), L = sorted('tts', 'new', PH, phKey, (t) => t), box = h('div', { class: 'list' });
+      if (ARR === 'tts') { box.append(...L.map((t) => h('div', { class: 'li arr', 'data-k': phKey(t), tabindex: 0, 'aria-label': `Move ${t}` }, handle(), h('span', { class: 'grow ell' }, t)))); return wrap.replaceChildren(bar, arrangeable(box, 'tts', draw)); }
+      box.replaceChildren(...(L.length ? L.map((t) => h('div', { class: 'li' }, h('button', { class: 'grow ell btn ghost sm', title: 'Speak in room', disabled: !ctl || !S.room?.channelId, onclick: () => speak(t) }, ic('play', 'sm'), h('span', { class: 'ell' }, t)),
+      can('sound') ? ib('music', 'Add to soundboard', () => saveTTS(t), 'ghost') : null, ib('x', 'Remove phrase', () => { PH.splice(PH.indexOf(t), 1); LS.set('phr', PH); draw(); renderSide(); }, 'ghost'))) : [h('div', { class: 'small mut' }, 'No saved phrases.')])); wrap.replaceChildren(bar, box);
+    };
+    draw(); modal('Saved phrases', wrap);
   };
   return [h('div', { id: 'mvol', class: 'vols' }),
     h('div', { class: 'seg', role: 'group', 'aria-label': 'Language' }, [['auto', 'Auto'], ['en', 'English'], ['tl', 'Tagalog'], ['taglish', 'Taglish']].map(([k, l]) => h('button', { class: TTSS.lang === k ? 'on' : '', 'aria-pressed': String(TTSS.lang === k), onclick: () => { TTSS.lang = k; TTSS.voice = ''; save(); renderSide(); } }, l))),
@@ -652,8 +731,9 @@ function fxPlayer(F, t) {
       h('button', { class: 'btn icon sm ghost', title: 'Back 5 seconds', 'aria-label': 'Back 5 seconds', disabled: !has || !d, onclick: () => fc('jump', { v: -5 }) }, '−5'),
       h('button', { class: 'btn icon pri', title: F.paused ? 'Resume' : 'Pause', 'aria-label': F.paused ? 'Resume' : 'Pause', disabled: !has, onclick: () => fc('pause') }, ic(F.paused || !has ? 'play' : 'pause')),
       h('button', { class: 'btn icon sm ghost', title: 'Forward 5 seconds', 'aria-label': 'Forward 5 seconds', disabled: !has || !d, onclick: () => fc('jump', { v: 5 }) }, '+5'),
-      ib('stop', 'Stop', () => { monitorStop(); act('stop').catch(errT); }, 'danger', !has), loop),
-    h('div', { class: 'row' }, h('span', { class: 'grow' }), ic('vol', 'sm'), h('div', { style: 'width:130px' }, vol), vl));
+      ib('stop', F.list?.length > 1 ? 'Stop all sounds' : 'Stop', () => { monitorStop(); act('stop').catch(errT); }, 'danger', !has), loop),
+    h('div', { class: 'row' }, h('span', { class: 'grow' }), ic('vol', 'sm'), h('div', { style: 'width:130px' }, vol), vl),
+    t !== 'tts' && F.list?.length > 1 ? h('div', { class: 'col' }, h('div', { class: 'small mut' }, `${F.list.length} sounds playing`), F.list.map((x) => h('div', { class: 'row' }, h('span', { class: 'grow ell', title: x.label }, x.label), ib('stop', `Stop ${x.label}`, () => { monitorStop(x.label); act('stopone', { id: x.id }).catch(errT); }, 'danger')))) : null);
 }
 // Live graph of the music level (1 = full, 0.25 = turned down); samples 10x/s, drawn only while visible
 let ARTEL = null; // reuse the cover image so it does not blink on every update
@@ -796,14 +876,15 @@ async function delSound(x) { if (await confirmBox(`Delete sound "${x.name}" from
 const favSound = (x) => api(`/bots/${S.botId}/sounds/${x.id}/fav`, { method: 'PUT', body: { on: !x.fav } }).then(loadSounds).catch(errT);
 let TOP = null, REC = null, MON = [], CHX = 0;
 // Optional: also play the sound in this browser at the same moment, so you hear it with no Discord delay.
-function monitor(url) { if (!LS.get('monitor', false)) return; const a = new Audio(url); a.volume = Math.min(1, (S.queue.vols?.master ?? 1) * (S.queue.vols?.sfx ?? 1)); MON.push(a); a.onended = () => { MON = MON.filter((x) => x !== a); }; a.play().catch(() => {}); }
-function monitorStop() { MON.forEach((a) => a.pause()); MON = []; }
-function sndCard({ key, name, emo, title, off, locked, play, pv, del, badge, color, fav, onFav, edit, sel, hk }) {
+function monitor(url, name) { if (!LS.get('monitor', false)) return; const a = new Audio(url); a.sndName = name; a.volume = Math.min(1, (S.queue.vols?.master ?? 1) * (S.queue.vols?.sfx ?? 1)); MON.push(a); a.onended = () => { MON = MON.filter((x) => x !== a); }; a.play().catch(() => {}); }
+function monitorStop(name) { MON = MON.filter((a) => { if (name != null && a.sndName !== name) return true; a.pause(); return false; }); }
+function sndCard({ key, name, emo, title, off, locked, play, pv, del, badge, color, fav, onFav, edit, sel, hk, rm }) {
   return h('div', { class: 'dscard' + (locked ? ' locked' : '') + (off ? ' off' : '') + (edit ? ' edit' : '') + (sel ? ' sel' : ''), title, style: color ? `--c:${color}` : null },
     h('button', { class: 'dsplay', disabled: off, 'aria-pressed': sel == null ? null : String(sel), 'aria-label': sel != null ? `Select ${name}` : edit ? `Edit ${name}` : `Play ${name} in Discord`, onclick: (e) => { const c = e.currentTarget.parentNode; c.classList.add('hit'); setTimeout(() => c.classList.remove('hit'), 400); play(); } }, emo, h('span', { class: 'dsname ell' }, name)),
     pv ? ib('head', `Preview ${name} (only you hear it)`, (e) => { e.currentTarget.dataset.name = name; pv(e.currentTarget); }, 'ghost dspv' + (PV?.id === key ? ' on' : '')) : null,
-    del ? ib('trash', `Delete ${name}`, del, 'ghost dsdel') : onFav ? ib('star', fav ? `Remove ${name} from favorites` : `Add ${name} to favorites`, onFav, 'ghost dsdel dsfav' + (fav ? ' on' : '')) : null, locked ? h('span', { class: 'dslock' }, ic('lock', 'sm')) : null, badge || hk ? h('span', { class: 'dsbadge' }, [hk && hkName(hk), badge].filter(Boolean).join(' · ')) : null);
+    del ? ib('trash', `Delete ${name}`, del, 'ghost dsdel') : onFav ? ib('star', fav ? `Remove ${name} from favorites` : `Add ${name} to favorites`, onFav, 'ghost dsdel dsfav' + (fav ? ' on' : '')) : null, locked ? h('span', { class: 'dslock' }, ic('lock', 'sm')) : null, rm ? ib('x', `Remove ${name} from recent`, rm, 'ghost dsdel dsrm') : null, badge || hk ? h('span', { class: 'dsbadge' }, [hk && hkName(hk), badge].filter(Boolean).join(' · ')) : null);
 }
+async function clearRecent(what, fn) { if (await confirmBox(`Clear all recent ${what} in this server? This is for everyone who uses this bot.`, 'Clear all')) fn().then(() => toast('Recent cleared')).catch(errT); }
 function dsPanel() {
   const ctl = can('sound'), inV = !!S.room?.channelId, dsOk = DS && !DS.err && !DS.blocked;
   if (!DS) loadDS(); if (!TOP) api(`/bots/${S.botId}/topsounds?g=${S.guildId}`).then((l) => { TOP = l; if (S.tab === 'sounds') renderSide(); }).catch(() => { TOP = []; });
@@ -811,50 +892,60 @@ function dsPanel() {
   const cEmo = (x) => h('span', { class: 'dsemo' }, x.emoji || ic('music'));
   const why = (dis) => !ctl ? "You don't have sound permission." : !inV ? 'Join a voice channel first' : dis;
   const refresh = () => setTimeout(() => { const u = `/bots/${S.botId}/topsounds?g=${S.guildId}`, id = S.botId; Promise.all([api(u), api(u + '&order=recent')]).then(([a, b]) => { if (id !== S.botId) return; TOP = a; REC = b; if (S.tab === 'sounds' && ['recent', 'top'].includes(SUB[SUB.snd !== 'dc' ? 'ds' : 'dc'])) renderSide(); }).catch(() => {}); }, 400);
+  const forget = (id) => act('forget', { k: SUB.snd !== 'dc' ? 'custom' : 'discord', id }).then(() => { REC = (REC || []).filter((x) => !kind(x) || (id != null && String(x.id) !== String(id))); if (S.tab === 'sounds') renderSide(); });
+  const rmOf = (x, badge) => (badge === 'recent' && ctl ? () => forget(x.id).catch(errT) : null);
   const custom = (y, badge) => { const x = S.sounds.find((z) => z.id === +y.id) || { ...y, boards: [] }, edit = SEDIT && ctl && mine, pick = SSEL && ctl && mine;
     if (pick) { const on = SSEL.has(x.id); return sndCard({ key: x.id, name: x.name, emo: cEmo(x), color: x.color, badge: on ? '✓' : badge, sel: on, title: `Select "${x.name}"`, play: () => { on ? SSEL.delete(x.id) : SSEL.add(x.id); selDraw(); }, pv: (b) => preview(x.id, b) }); }
     return sndCard({ key: x.id, name: x.name, emo: cEmo(x), color: x.color, badge, edit, fav: x.fav, off: !edit && (!ctl || !inV), title: edit ? `Edit "${x.name}"` : why(null) || `Play "${x.name}" in Discord`,
-      play: edit ? () => editSound(x) : () => { monitor(`/api/bots/${S.botId}/sounds/${x.id}/file`); act('sound', { id: x.id }).catch(errT); refresh(); }, pv: (b) => preview(x.id, b), hk: hkOf(x.id),
+      play: edit ? () => editSound(x) : () => { monitor(`/api/bots/${S.botId}/sounds/${x.id}/file`, x.name); act('sound', { id: x.id, multi: LS.get('multi', true) }).catch(errT); refresh(); }, pv: (b) => preview(x.id, b), hk: hkOf(x.id), rm: rmOf(x, badge),
       del: edit ? () => delSound(x) : null, onFav: () => favSound(x) }); };
-  const nat = true; // Discord sounds always play through Discord's real soundboard
-  const disc = (x, badge) => { const off = !ctl || !inV || !!x.locked || (nat && DS && DS.blocked); return sndCard({ key: 'ds:' + x.id, name: x.name, emo: dEmo(x), badge, locked: x.locked, off, title: x.locked || (nat && DS?.blocked) || why(null) || `Play "${x.name}" in Discord`,
-    play: () => { monitor(`https://cdn.discordapp.com/soundboard-sounds/${x.id}`); act('dsound', { id: x.id, src: x.src, name: x.name, emoji: x.emoji, emojiId: x.emojiId, native: nat }).catch(errT); refresh(); }, pv: (b) => preview('ds:' + x.id, b, `https://cdn.discordapp.com/soundboard-sounds/${x.id}`) }); };
+  const viaBot = LS.get('dsbot', true);
+  const disc = (x, badge) => { const alt = !!(x.locked || DS?.blocked), off = !ctl || !inV || (alt && !viaBot); /* alt: Discord's soundboard can't play it, so the bot plays the file like a custom sound */ return sndCard({ key: 'ds:' + x.id, name: x.name, emo: dEmo(x), badge, rm: rmOf(x, badge), locked: alt, off, title: why(alt && !viaBot ? x.locked || DS.blocked : null) || `Play "${x.name}" in Discord${alt ? ' (through the bot, like a custom sound)' : ''}`,
+    play: () => { monitor(`https://cdn.discordapp.com/soundboard-sounds/${x.id}`, x.name); act('dsound', { multi: LS.get('multi', true), id: x.id, src: x.src, name: x.name, emoji: x.emoji, emojiId: x.emojiId, native: !alt }).catch(errT); refresh(); }, pv: (b) => preview('ds:' + x.id, b, `https://cdn.discordapp.com/soundboard-sounds/${x.id}`) }); };
   if (!REC) api(`/bots/${S.botId}/topsounds?order=recent&g=${S.guildId}`).then((l) => { REC = l; if (S.tab === 'sounds') renderSide(); }).catch(() => { REC = []; });
   const cust = SUB.snd !== 'dc', kind = (x) => (x.kind === 'custom') === cust, used2 = [['top', 'Most used'], ['recent', 'Recent']];
   const tabs = cust ? used2 : [['guild', `This server${DS?.guild ? ` (${DS.guild.length})` : ''}`], ['def', `Discord defaults${DS?.defaults ? ` (${DS.defaults.length})` : ''}`], ...used2];
   const chips = !cust ? [] : [['fav', '★', 'Favorites', S.sounds.filter((x) => x.fav).length], ['all', '', 'All', S.sounds.length], ...S.boards.map((b) => ['b' + b.id, b.emoji, b.name, S.sounds.filter((x) => x.boards.includes(b.id)).length, b.color])];
   const key = cust ? 'ds' : 'dc', sub = SUB[key] = [...tabs, ...chips].some((t) => t[0] === SUB[key]) ? SUB[key] : cust ? 'all' : 'guild', mine = chips.some((c) => c[0] === sub), board = S.boards.find((b) => 'b' + b.id === sub);
   const f = (x) => !DSQ || x.name.toLowerCase().includes(DSQ.toLowerCase());
+  const view = mine ? sub : sub === 'guild' ? 'g' + S.guildId : sub === 'def' ? 'def' : null, sdef = mine ? 'az' : 'def', dsl = sub === 'guild' ? DS?.guild : DS?.defaults;
+  const bar = view && (mine || dsl) ? layBar(view, sdef, mine ? S.sounds.filter((x) => sub === 'all' || (board ? x.boards.includes(board.id) : x.fav)).length : dsl.length, renderSide) : null, arr = !!bar && ARR === view;
+  const arrCard = (x, emo) => h('div', { class: 'dscard arr', 'data-k': sndKey(x), style: x.color ? `--c:${x.color}` : null }, h('button', { class: 'dsplay', 'aria-label': `Move ${x.name}` }, emo, h('span', { class: 'dsname ell' }, x.name)), handle());
   let items, empty;
   if (sub === 'top') { items = (TOP || []).filter(kind).filter(f).map((x, i) => { const b = `#${i + 1} · ${x.n}×`; if (x.kind === 'custom') return custom(x, b); const live = DS?.guild?.concat(DS.defaults || []).find((y) => y.id === x.id); return disc({ ...x, ...(live || {}) }, b); }); empty = TOP ? 'Nothing played yet. Your most used sounds will show here.' : 'Loading…'; }
   else if (sub === 'recent') { items = (REC || []).filter(kind).filter(f).map((x) => { if (x.kind === 'custom') return custom(x, 'recent'); const live = DS?.guild?.concat(DS.defaults || []).find((y) => y.id === x.id); return disc({ ...x, ...(live || {}) }, 'recent'); }); empty = REC ? 'Nothing played yet.' : 'Loading…'; }
   else if (mine) { // searching looks through every board
-    const vis = S.sounds.filter((x) => (DSQ ? f(x) : sub === 'all' || (board ? x.boards.includes(board.id) : x.fav))); SSHOW = vis.map((x) => x.id);
-    items = vis.map((x) => custom(x, DSQ ? S.boards.filter((b) => x.boards.includes(b.id)).map((b) => b.name).join(', ') : ''));
+    const vis = sorted(view, sdef, S.sounds.filter((x) => (DSQ ? f(x) : sub === 'all' || (board ? x.boards.includes(board.id) : x.fav)))); SSHOW = vis.map((x) => x.id);
+    items = vis.map((x) => arr ? arrCard(x, cEmo(x)) : custom(x, DSQ ? S.boards.filter((b) => x.boards.includes(b.id)).map((b) => b.name).join(', ') : ''));
     empty = sub === 'fav' ? 'No favorites yet. Use the star on a sound. Only you see your favorites.' : board && S.sounds.length ? 'This board is empty. Use Add sound, or open All, press Edit and pick this board on a sound.' : 'No custom sounds yet. Use Add sound.'; }
   else if (!DS) { items = Array.from({ length: 6 }, () => h('div', { class: 'dscard skel' })); }
   else if (DS.err) { items = []; empty = DS.err; }
-  else { items = (sub === 'guild' ? DS.guild : DS.defaults).filter(f).map((x) => disc(x)); empty = sub === 'guild' ? 'This server has no custom sounds yet.' : 'No default sounds.'; }
+  else { items = sorted(view, sdef, dsl.filter(f)).map((x) => arr ? arrCard(x, dEmo(x)) : disc(x)); empty = sub === 'guild' ? 'This server has no custom sounds yet.' : 'No default sounds.'; }
   const grid = h('div', { class: 'dsgrid' }, items.length ? items : h('div', { class: 'small mut' }, DSQ ? 'No sounds match.' : empty));
+  if (arr) arrangeable(grid, view, renderSide);
   const used = DS?.guild?.length || 0, pct = DS?.slots ? Math.min(100, used / DS.slots * 100) : 0;
-  const go = (v) => { SUB[key] = v; if (v === 'top') TOP = null; if (v === 'recent') REC = null; renderSide(); };
+  const go = (v) => { ARR = null; SUB[key] = v; if (v === 'top') TOP = null; if (v === 'recent') REC = null; renderSide(); };
   return h('div', { class: 'sec' },
-    h('input', { type: 'search', placeholder: mine ? 'Search all boards' : cust ? 'Filter sounds' : 'Search Discord sounds', 'aria-label': 'Filter sounds', value: DSQ, oninput: (e) => { DSQ = e.target.value; $('.dsgrid')?.replaceWith(dsPanel().querySelector('.dsgrid')); } }),
+    h('input', { type: 'search', placeholder: mine ? 'Search all boards' : cust ? 'Filter sounds' : 'Search Discord sounds', 'aria-label': 'Filter sounds', value: DSQ, disabled: arr, oninput: (e) => { DSQ = e.target.value; $('.dsgrid')?.replaceWith(dsPanel().querySelector('.dsgrid')); } }),
     h('div', { class: 'bchips', onscroll: (e) => { CHX = e.currentTarget.scrollLeft; } }, chips.map(([v, e, l, n, c]) => h('button', { class: 'bchip' + (sub === v ? ' on' : ''), 'aria-pressed': String(sub === v), style: c ? `--c:${c}` : null, onclick: () => go(v) }, e ? h('span', {}, e) : null, l, h('span', { class: 'mut' }, String(n)))),
       tabs.map(([v, l]) => h('button', { class: 'bchip' + (sub === v ? ' on' : ''), 'aria-pressed': String(sub === v), onclick: () => go(v) }, l)),
       ctl && cust ? h('button', { class: 'bchip', title: 'New board', 'aria-label': 'New board', onclick: () => editBoard() }, ic('plus', 'sm')) : null),
     h('div', { class: 'row' }, h('b', { class: 'grow ell' }, mine ? (board ? `${board.emoji || ''} ${board.name}` : sub === 'fav' ? '★ Favorites' : 'All custom sounds') : tabs.find((t) => t[0] === sub)[1]),
-      mine && ctl && S.sounds.length ? h('button', { class: 'btn sm' + (SSEL ? ' pri' : ''), 'aria-pressed': String(!!SSEL), onclick: () => { SSEL = SSEL ? null : new Set(); SEDIT = false; renderSide(); } }, SSEL ? 'Cancel' : 'Select') : null,
-      mine && ctl && !SSEL && S.sounds.length ? h('button', { class: 'btn sm' + (SEDIT ? ' pri' : ''), 'aria-pressed': String(SEDIT), onclick: () => { SEDIT = !SEDIT; renderSide(); } }, SEDIT ? 'Done' : 'Edit') : null,
-      board && ctl ? ib('more', 'Board options', (e) => boardMenu(e.currentTarget, board), 'ghost') : null, mine ? null : ib('list', 'Refresh', () => { DS = null; TOP = null; REC = null; renderSide(); }, 'ghost')),
+      mine && ctl && !arr && S.sounds.length ? h('button', { class: 'btn sm' + (SSEL ? ' pri' : ''), 'aria-pressed': String(!!SSEL), onclick: () => { SSEL = SSEL ? null : new Set(); SEDIT = false; renderSide(); } }, SSEL ? 'Cancel' : 'Select') : null,
+      mine && ctl && !arr && !SSEL && S.sounds.length ? h('button', { class: 'btn sm' + (SEDIT ? ' pri' : ''), 'aria-pressed': String(SEDIT), onclick: () => { SEDIT = !SEDIT; renderSide(); } }, SEDIT ? 'Done' : 'Edit') : null,
+      board && ctl ? ib('more', 'Board options', (e) => boardMenu(e.currentTarget, board), 'ghost') : null,
+      sub === 'recent' && ctl && (REC || []).some(kind) ? h('button', { class: 'btn sm ghost', onclick: () => clearRecent(cust ? 'sounds' : 'Discord sounds', () => forget()) }, 'Clear all') : null, mine ? null : ib('list', 'Refresh', () => { DS = null; TOP = null; REC = null; renderSide(); }, 'ghost')),
+    bar,
     SSEL && mine && ctl ? h('div', { class: 'row selbar' }, h('button', { class: 'btn sm', onclick: () => { const all = SSHOW.every((id) => SSEL.has(id)); for (const id of SSHOW) all ? SSEL.delete(id) : SSEL.add(id); selDraw(); } }, 'Select all'), h('span', { class: 'grow small mut' }, `${SSEL.size} selected`),
       h('button', { class: 'btn sm pri', disabled: !SSEL.size, onclick: copySoundsModal }, ic('copy', 'sm'), 'Copy to bot')) : null,
     h('label', { class: 'row small', title: 'Plays the sound in your browser at the same time as in Discord, so you hear it instantly. Mute or deafen yourself in Discord to avoid hearing it twice.' },
       h('input', { type: 'checkbox', checked: !!LS.get('monitor', false), onchange: (e) => { LS.set('monitor', e.target.checked); if (!e.target.checked) monitorStop(); } }), h('span', { class: 'grow' }, 'Also play in my browser (hear it instantly)')),
+    ctl ? h('label', { class: 'row small', title: 'On: a new sound plays over the ones already playing (up to 8). Off: it replaces them.' }, h('input', { type: 'checkbox', checked: LS.get('multi', true), onchange: (e) => LS.set('multi', e.target.checked) }), h('span', { class: 'grow' }, 'Play sounds at the same time')) : null,
+    !cust && ctl ? h('label', { class: 'row small', title: "When Discord's soundboard can't play a sound, the bot plays the file itself. Off keeps those sounds locked." }, h('input', { type: 'checkbox', checked: viaBot, onchange: (e) => { LS.set('dsbot', e.target.checked); renderSide(); } }), h('span', { class: 'grow' }, 'Play locked sounds as custom sounds')) : null,
     cust && ctl ? h('div', { class: 'row small' }, h('label', { class: 'row grow', title: 'Set a key in Edit. Works only while this page is focused.' }, h('input', { type: 'checkbox', checked: LS.get('hkon', true), onchange: (e) => LS.set('hkon', e.target.checked) }), 'Sound hotkeys'), h('button', { class: 'btn sm', onclick: entranceModal }, 'Entrance sounds')) : null,
-    (sub === 'guild' || sub === 'def') && DS?.blocked ? h('div', { class: 'dsnote' }, ic('lock', 'sm'), h('span', {}, DS.blocked)) : null,
+    (sub === 'guild' || sub === 'def') && DS?.blocked ? h('div', { class: 'dsnote' }, ic('lock', 'sm'), h('span', {}, DS.blocked + (inV && viaBot ? ' Sounds play through the bot like custom sounds instead.' : ''))) : null,
     sub === 'guild' && DS && !DS.err ? h('div', { class: 'dsmeter' }, h('div', { class: 'row small' }, h('span', { class: 'grow' }, 'Server sound slots'), h('b', { class: 'tnum' }, `${used} / ${DS.slots}`), h('span', { class: 'badge' + (DS.tier ? ' acc' : '') }, DS.tier ? `Boost level ${DS.tier}` : 'No boosts')),
-      h('div', { class: 'meter' }, h('div', { style: `width:${pct}%` })), DS.guild.some((x) => x.locked) ? h('div', { class: 'small mut' }, 'Some sounds are locked because the server lost boosts.') : null) : null,
+      h('div', { class: 'meter' }, h('div', { style: `width:${pct}%` })), DS.guild.some((x) => x.locked) ? h('div', { class: 'small mut' }, viaBot ? 'Sounds locked by lost boosts play through the bot like custom sounds.' : 'Some sounds are locked because the server lost boosts.') : null) : null,
     grid);
 }
 const COLS = Object.assign({ chw: 250, sdw: 360 }, LS.get('cols', {}));
@@ -917,21 +1008,23 @@ function renderQueue() {
   $('#mvol')?.replaceChildren(volRowEl('master', 'Master volume'));
   const empty = (x) => h('div', { class: 'empty' }, x);
   const recent = (kind) => { const L = (Q.history || []).map((x, i) => [x, i]).filter(([x]) => x.kind === kind);
-    return L.length ? L.map(([x, i]) => h('div', { class: 'li' }, ic(x.kind === 'music' ? 'head' : x.kind === 'tts' ? 'wave' : 'music', 'sm'), h('span', { class: 'ell grow' }, x.label),
+    const ok = can(kind === 'tts' ? 'tts' : 'sound');
+    return L.length ? [ok ? h('div', { class: 'row' }, h('span', { class: 'small mut grow' }, `${L.length} item${L.length > 1 ? 's' : ''}`), h('button', { class: 'btn sm ghost', onclick: () => clearRecent(kind === 'tts' ? 'TTS' : 'music', () => act('forget', { k: kind })) }, 'Clear all')) : null, ...L.map(([x, i]) => h('div', { class: 'li' }, ic(x.kind === 'music' ? 'head' : x.kind === 'tts' ? 'wave' : 'music', 'sm'), h('span', { class: 'ell grow' }, x.label),
       ib('play', 'Replay', () => act('replay', { i }).catch(errT), '', !S.room?.channelId),
       x.tts && S.tab === 'tts' ? ib('copy', 'Put text back in the box', () => { const ta = $('#ttsin'); if (!ta) return; ta.value = x.text || x.label; ta.dispatchEvent(new Event('input')); ta.focus(); }, 'ghost') : null,
-      x.tts && can('sound') ? h('button', { class: 'btn sm ghost', title: 'Save to soundboard', onclick: () => { const name = prompt('Sound name', x.label.slice(0, 32)); if (name != null) addNamed(name, (name) => act('savesound', { board: curBoard(), i, name })).then((n) => { if (n != null) { toast('Saved to soundboard'); loadSounds(); } }).catch(errT); } }, 'Save') : null)) : empty('Nothing played yet.'); };
+      x.tts && can('sound') ? h('button', { class: 'btn sm ghost', title: 'Save to soundboard', onclick: () => { const name = prompt('Sound name', x.label.slice(0, 32)); if (name != null) addNamed(name, (name) => act('savesound', { board: curBoard(), i, name })).then((n) => { if (n != null) { toast('Saved to soundboard'); loadSounds(); } }).catch(errT); } }, 'Save') : null,
+      ok ? ib('x', 'Remove from recent', () => act('forget', { k: kind, i, label: x.label }).catch(errT), 'ghost') : null))].filter(Boolean) : [empty('Nothing played yet.')]; };
   if (t === 'music') { YTDRAW?.();
     const mc = (d, x = {}) => act('music', { do: d, ...x }).catch(errT);
     const up = M?.queue.length ? [h('div', { class: 'row' }, h('span', { class: 'small mut grow' }, `${M.queue.length} song${M.queue.length > 1 ? 's' : ''}`), h('button', { class: 'btn sm ghost', onclick: () => mc('clear') }, 'Clear')),
       M.queue.map((x, i) => h('div', { class: 'li' }, h('span', { class: 'small mut' }, i + 1), h('span', { class: 'ell grow' }, x), ib('x', 'Remove', () => mc('remove', { i }), 'ghost')))] : empty('Queue is empty. Use Find music to add songs.');
     const tab = seg('music', [['queue', `Up next${M?.queue.length ? ` (${M.queue.length})` : ''}`], ['recent', 'Recent']]);
-    return q.replaceChildren(musicPlayer(M) || h('div', { class: 'li mut' }, ic('head', 'sm'), h('span', { class: 'grow' }, 'No music playing')), tab, SUB.music === 'queue' ? up : recent('music'));
+    return q.replaceChildren(musicPlayer(M) || h('div', { class: 'li mut' }, ic('head', 'sm'), h('span', { class: 'grow' }, 'No music playing')), tab, SUB.music === 'queue' ? up : h('div', { class: 'col' }, recent('music')));
   }
   const now = fxPlayer(Q.fx, t);
   const opts = [['recent', t === 'tts' ? 'Recent TTS' : 'Recent sounds']];
-  if (t === 'sounds') { q.replaceChildren(now); return; }
-  q.replaceChildren(now, opts.length > 1 ? seg(t, opts) : h('b', {}, 'Recent'), recent('tts'));
+  if (t === 'sounds') { q.classList.toggle('hide', SUB.snd === 'dc' && !Q.fx?.label); q.replaceChildren(now); return; }
+  q.replaceChildren(now, opts.length > 1 ? seg(t, opts) : h('b', {}, 'Recent'), ...recent('tts'));
 }
 async function loadSounds() { const id = S.botId; try { const [s, b] = await Promise.all([api(`/bots/${id}/sounds`), api(`/bots/${id}/boards`)]); if (id !== S.botId) return; S.sounds = s; S.boards = b; if (S.tab === 'sounds') renderSide(); else renderQueue(); } catch {} }
 function soundsPanel() {
@@ -942,7 +1035,7 @@ function soundsPanel() {
   } });
   const cust = SUB.snd !== 'dc';
   return [
-    h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Sound type' }, [['mine', 'My soundboards'], ['dc', 'Discord sounds']].map(([v, l]) => h('button', { role: 'tab', 'aria-selected': String((v === 'mine') === cust), class: (v === 'mine') === cust ? 'on' : '', onclick: () => { SUB.snd = v; DSQ = ''; CHX = 0; renderSide(); } }, l))),
+    h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Sound type' }, [['mine', 'My soundboards'], ['dc', 'Discord sounds']].map(([v, l]) => h('button', { role: 'tab', 'aria-selected': String((v === 'mine') === cust), class: (v === 'mine') === cust ? 'on' : '', onclick: () => { ARR = null; SUB.snd = v; DSQ = ''; CHX = 0; renderSide(); } }, l))),
     h('div', { id: 'mvol', class: 'vols' }),
     h('div', { id: 'queue', class: cust ? '' : 'hide' }),
     !cust ? null : h('div', { class: 'row sndhead' }, h('b', { class: 'grow' }, 'Soundboard'), ctl ? h('button', { class: 'btn sm', 'aria-haspopup': 'menu', onclick: (e) => pop(e.currentTarget, [{ icon: 'upload', label: 'Upload a file', fn: () => file.click() }, { icon: 'search', label: 'Find online', fn: importWin }, can('tts') ? { icon: 'wave', label: 'Make from TTS', fn: () => setTab('tts') } : null]) }, ic('plus', 'sm'), 'Add sound') : null,
