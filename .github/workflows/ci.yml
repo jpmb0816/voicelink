@@ -1,0 +1,37 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --omit=dev --no-audit --no-fund
+      - run: npm run cert
+      - name: Check install.ps1 syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $e = $null; [System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$null, [ref]$e) | Out-Null
+          if ($e) { $e; exit 1 }
+      - name: Check install.sh syntax
+        if: runner.os == 'Linux'
+        run: bash -n install.sh
+      - name: Start the server and load the panel
+        shell: bash
+        env:
+          PORT: '3051'
+          VL_DATA: ${{ runner.temp }}/vldata
+        run: |
+          node server/index.js > server.log 2>&1 &
+          for i in $(seq 1 30); do curl -skf https://localhost:3051/api/config > config.json && break; sleep 1; done
+          cat server.log
+          grep -q '"firstRun":true' config.json
+          curl -skf https://localhost:3051/ | grep -qi '<title>'

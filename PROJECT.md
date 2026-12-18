@@ -1,20 +1,18 @@
 # VoiceLink: project file
 
 Everything about the project in one place: what it does, how it is built, what is pending, known limits and history.
-Last updated: 2026-12-16. How to run it: [GUIDE.md](GUIDE.md). User-facing feature guide: [README.md](README.md).
+Last updated: 2026-12-18. Setup: [docs/SETUP.md](docs/SETUP.md). Feature overview: [README.md](README.md).
 
-Rule: use fewer tokens; don't waste tokens.
-Rule: every change → bug, UI/UX, vulnerability, code check.
-Rule: after each change, update sections 1 to 3 here and add a line to the History.
+Rules for changes: check every change for bugs, UI/UX, security and code quality; then update sections 1 to 3 here and add a line to the History.
 
 Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6 Files · 7 Data · 8 API · 9 Settings and operations · 10 Security and privacy · 11 Decisions · 12 History
 
 ## 1. Status
 | Area | State |
 |---|---|
-| Live service | Running on the Pi 5 (systemd `voicelink`, port 3051, HTTPS). Last restart 2026-12-15 21:51, after the last code change, so everything below is live |
-| Git | Everything up to v5 is committed and on `main` (2026-12-16) |
-| Automated tests | None in the repo. Checks were run with throwaway scripts, demo bots and fake audio |
+| Platforms | Linux / Raspberry Pi (main, in daily use on a Pi 5) and Windows 10/11 (install and startup checked in CI, no real call yet) |
+| CI | GitHub Actions: install, certificate and server start on Ubuntu and Windows |
+| Automated tests | Only the CI start check. Checks were run with throwaway scripts, demo bots and fake audio |
 
 ### What has been checked
 | Feature | Checked with | Not checked yet |
@@ -37,6 +35,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 
 ## 2. Pending
 ### To do
+- [ ] Try a real call on Windows.
 - [ ] Try the "Not checked yet" list above in a real call. Start with `/vl clip`: it covers capture, export and posting.
 - [ ] Give the bot **Attach Files** in channels where clips are posted.
 - [ ] Confirm what "a toggle for turning off the recording" meant. Built as: recording off per server and per person. The "recording started" chat notice was kept on.
@@ -149,7 +148,9 @@ Known behaviour
 | `server/demo.js` | Fake servers for `npm run demo` |
 | `public/app.js`, `app.css`, `index.html` | The whole interface |
 | `public/worklets.js`, `sw.js` | Audio worklets; service worker |
-| `install.sh`, `deploy/` | Installer and systemd units |
+| `install.sh`, `install.ps1`, `deploy/` | Installers (Linux, Windows) and systemd units |
+| `scripts/cert.js` | Self-signed HTTPS certificate (`npm run cert`) |
+| `docs/SETUP.md`, `.github/workflows/ci.yml` | Setup guide; CI |
 
 ## 7. Data
 Stored in `data/` (not in git): `voicelink.db`, `secret.key`, `sounds/`, `clips/`, `cache/`, `tmp/`.
@@ -214,6 +215,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **2026-12-17**: private soundboard panel inside Discord with its own access types; the limit of sounds at the same time is a bot setting (default 8).
 - **2026-12-17**: bot names are unique; new Access tab: give one person one or more permissions, with a list per permission. Discord roles are not used for access.
 - **2026-12-18**: README rewritten (scope, setup, configuration, limits); the live service now reads `.env`.
+- **2026-12-18**: going public: MIT license, Windows installer, `npm run cert`, full setup guide (GUIDE.md merged into it), CI on Ubuntu and Windows, Node 22.9+ (needed by `--env-file-if-exists`).
 
 ---
 

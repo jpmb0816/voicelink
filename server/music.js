@@ -1,7 +1,7 @@
-// YouTube search + audio stream via yt-dlp (install: ~/.local/bin/yt-dlp or PATH)
+// YouTube search + audio stream via yt-dlp (install: ~/.local/bin/yt-dlp, winget, or PATH)
 const { spawn, execFile } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
-const BIN = [process.env.YTDLP, path.join(os.homedir(), '.local/bin/yt-dlp'), '/usr/local/bin/yt-dlp', '/usr/bin/yt-dlp'].find((p) => p && fs.existsSync(p)) || 'yt-dlp';
+const BIN = [process.env.YTDLP, path.join(os.homedir(), '.local/bin/yt-dlp'), path.join(os.homedir(), 'AppData/Local/Microsoft/WinGet/Links/yt-dlp.exe'), '/usr/local/bin/yt-dlp', '/usr/bin/yt-dlp'].find((p) => p && fs.existsSync(p)) || 'yt-dlp';
 const ID = /^[\w-]{11}$/;
 // Temporary audio cache: songs are saved while they play so seeking/switching is instant. Wiped on every start; capped at 1 GB.
 const CACHE = path.join(process.env.VL_DATA || path.join(__dirname, '..', 'data'), 'cache');

@@ -6,14 +6,16 @@ DIR="$PWD"; USR="${SUDO_USER:-$USER}"; HOMEDIR="$(getent passwd "$USR" | cut -d:
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 [ "$(id -u)" -eq 0 ] && { echo "Run without sudo: ./install.sh (it asks for sudo when needed)"; exit 1; }
 
-say "Checking Node.js (needs 22.5+)"
-if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a==22&&b>=5)?0:1)' 2>/dev/null; then
+command -v curl >/dev/null || sudo apt-get install -y curl
+
+say "Checking Node.js (needs 22.9+)"
+if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a==22&&b>=9)?0:1)' 2>/dev/null; then
   echo "Installing Node.js 22..."; curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs
 fi
 node -v
 
-say "Checking ffmpeg and openssl"
-command -v ffmpeg >/dev/null && command -v openssl >/dev/null || sudo apt-get install -y ffmpeg openssl
+say "Checking ffmpeg"
+command -v ffmpeg >/dev/null || sudo apt-get install -y ffmpeg
 
 say "Installing npm packages"
 npm install --omit=dev --no-audit --no-fund
@@ -25,11 +27,8 @@ else curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
 
 say "HTTPS certificate"
 IP="$(hostname -I | awk '{print $1}')"
-if [ ! -f certs/key.pem ]; then
-  mkdir -p certs
-  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout certs/key.pem -out certs/cert.pem -subj "/CN=voicelink" -addext "subjectAltName=IP:$IP,DNS:localhost" 2>/dev/null
-  chmod 600 certs/key.pem; echo "Created for $IP"
-else echo "Already exists (delete certs/ and re-run to make a new one)"; fi
+npm run -s cert
+[ -f .env ] || cp .env.example .env
 
 say "Installing background service"
 sudo tee /etc/systemd/system/voicelink.service >/dev/null <<UNIT

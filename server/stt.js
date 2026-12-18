@@ -17,7 +17,7 @@ function swap() {
   const p = st.proc; st.swap = false; st.proc = null; st.buf = ''; st.status = 'idle';
   p.removeAllListeners('close'); p.stdout.removeAllListeners('data'); p.kill(); if (st.queue.length) start(); else setStatus('idle');
 }
-const PY = process.env.PYTHON || 'python3';
+const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const MAX_BACKLOG = 6;
 const PROMPT = { auto: 'Usapan sa Taglish: Kumusta, tara na, okay lang, salamat.', tl: 'Kumusta kayo, salamat po.', en: undefined };
 const st = { proc: null, status: process.env.STT === '0' ? 'disabled' : 'idle', error: null, queue: [], busy: null, buf: '', seq: 0, listeners: new Set() };
