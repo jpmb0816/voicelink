@@ -128,4 +128,4 @@ Full history: PROJECT.md §12.
 [MIT](LICENSE)
 
 ## Legal
-[Terms of Service](https://github.com/jpmb0816/voicelink-legal/blob/main/TERMS.md) · [Privacy Policy](https://github.com/jpmb0816/voicelink-legal/blob/main/PRIVACY.md)
+[Terms of Service](https://github.com/jpmb0816/voicelink/blob/main/legal/TERMS.md) · [Privacy Policy](https://github.com/jpmb0816/voicelink/blob/main/legal/PRIVACY.md)

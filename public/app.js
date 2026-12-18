@@ -279,7 +279,7 @@ function pop(anchor, items) {
 document.addEventListener('pointerdown', (e) => { if (popEl && !popEl.contains(e.target)) { popEl.remove(); popEl = null; } });
 
 // ---------- auth ----------
-const LEGAL = 'https://github.com/jpmb0816/voicelink-legal/blob/main/';
+const LEGAL = 'https://github.com/jpmb0816/voicelink/blob/main/legal/';
 const legal = (pre = '') => { const a = (f, t) => h('a', { href: LEGAL + f, target: '_blank', rel: 'noopener noreferrer' }, t); return h('p', { class: 'mut small' }, pre, a('TERMS.md', 'Terms of Service'), pre ? ' and ' : ' · ', a('PRIVACY.md', 'Privacy Policy')); };
 function renderAuth(mode = 'login') {
   const reg = mode === 'register', err = h('p', { class: 'bad small', role: 'alert' });

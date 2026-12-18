@@ -27,7 +27,7 @@ Each bot is your own Discord application. You can add up to 10 per VoiceLink acc
 
 1. Open the **[Discord Developer Portal](https://discord.com/developers/applications)** and sign in.
 2. Click **New Application**, give it a name (this is the bot's name), accept the terms, click **Create**.
-3. Optional: on **General Information**, set an app icon and description.
+3. Optional: on **General Information**, set an app icon and description, and the **Terms of Service URL** and **Privacy Policy URL** (needed for app verification and the App Directory). You can use your own, or link to [legal/TERMS.md](../legal/TERMS.md) and [legal/PRIVACY.md](../legal/PRIVACY.md) and adapt them.
 4. Open **Bot** in the left menu.
    - Under **Token**, click **Reset Token**, confirm (and enter your 2FA code if asked), then **Copy**. Discord shows it only once. If you lose it, reset it again.
    - **Keep the token secret.** Anyone with it controls your bot. Never post it or commit it to git.

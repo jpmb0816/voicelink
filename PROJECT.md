@@ -181,7 +181,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - Per bot: auto-leave, rejoin after restart, history and queue size, resume music, lower music when people talk, clip size limit.
 - Discord: turn on Message Content Intent. Permissions: Connect, Speak, Send Messages, Attach Files, plus mute / deafen / move members if wanted.
 - Outside services used: Discord, YouTube, Spotify embed pages, Microsoft Edge TTS, MyInstants, Freesound, and the model download for transcription.
-- Legal pages: separate repo, [voicelink-legal](https://github.com/jpmb0816/voicelink-legal), linked from the sign-in page, the account window and the README. Update them whenever what is stored, how long, or which outside services are used changes.
+- Legal pages: [legal/TERMS.md](legal/TERMS.md) and [legal/PRIVACY.md](legal/PRIVACY.md) (merged from the old voicelink-legal repo 2026-12-18), linked from the sign-in page, the account window, the README and the bot's Developer Portal (Terms of Service URL, Privacy Policy URL). Update them whenever what is stored, how long, or which outside services are used changes.
 
 ## 10. Security and privacy
 - Passwords hashed with scrypt; bot tokens encrypted (AES-256-GCM) and never sent to the browser; optional two-factor login.
@@ -216,6 +216,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **2026-12-17**: bot names are unique; new Access tab: give one person one or more permissions, with a list per permission. Discord roles are not used for access.
 - **2026-12-18**: README rewritten (scope, setup, configuration, limits); the live service now reads `.env`.
 - **2026-12-18**: going public: MIT license, Windows installer, `npm run cert`, full setup guide (GUIDE.md merged into it), CI on Ubuntu and Windows, Node 22.9+ (needed by `--env-file-if-exists`).
+- **2026-12-18**: legal pages moved into `legal/` and updated for self-hosting, Discord access lists, layouts and the Discord sound panel.
 
 ---
 
