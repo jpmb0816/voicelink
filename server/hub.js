@@ -46,7 +46,8 @@ class Hub {
       const origin = req.headers.origin;
       try { if (!origin || new URL(origin).host !== req.headers.host) return ws.close(4003, 'bad origin'); } catch { return ws.close(4003, 'bad origin'); }
       const acct = readSession(req); if (!acct) return ws.close(4001, 'unauthorized');
-      const ip = (process.env.TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress;
+      const peer = req.socket.remoteAddress || ''; // only a local proxy (Tailscale Serve) may name the client
+      const ip = (process.env.TRUST_PROXY && /^(::ffff:)?127\.|^::1$/.test(peer) && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || peer;
       const c = { sess: acct.hash, ip, id: crypto.randomBytes(6).toString('hex'), ws, acct, device: acct.device, botId: null, guildId: null, listening: false, role: null, alive: true };
       this.clients.add(c);
       this.send(c, { t: 'hello', cid: c.id, me: { id: acct.id, username: acct.username, role: acct.role } });
@@ -152,14 +153,13 @@ class Hub {
       case 'stop': if (!c.rights.has('sound')) need('tts'); ctl(); s.stopAudio(by); return;
       case 'follow': { need('follow'); ctl(); s.follow = m.user ? str(m.user, 25) : null; b.log(`${by} ${s.follow ? 'set follow' : 'stopped follow'}`); b.emitRoom(gid); return; }
       case 'permAdd': case 'permDel': {
-        if (c.role !== 'owner') throw new Error('Only the bot owner can change command permissions.');
-        const target = str(m.target, 25), type = m.type === 'role' ? 'role' : 'user';
-        if (!/^\d{15,22}$/.test(target)) throw new Error('Use a Discord user or role ID.');
-        if (m.a === 'permAdd') q('INSERT OR REPLACE INTO cmd_perms(bot_id,guild_id,type,target) VALUES(?,?,?,?)').run(b.id, gid, type, target);
-        else q('DELETE FROM cmd_perms WHERE bot_id=? AND guild_id=? AND target=?').run(b.id, gid, target);
-        b.log(`${by} ${m.a === 'permAdd' ? 'allowed' : 'removed'} ${type} ${target} for /vl`);
+        if (c.role !== 'owner') throw new Error('Only the bot owner can change access.');
+        const target = str(m.target, 25), list = (Array.isArray(m.access) ? m.access : []).map(String);
+        if (!/^\d{15,22}$/.test(target)) throw new Error('Pick a user.');
+        await (m.a === 'permAdd' ? b.permGrant(gid, target, list, by) : b.permRevoke(gid, target, list, by));
         return b.permList(gid);
       }
+      case 'memberSearch': if (c.role !== 'owner') throw new Error('Only the bot owner can change access.'); return b.memberSearch(gid, str(m.q, 40));
       case 'captions': { need('captions'); ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); if (m.retry) require('./stt').retry(); s.setCaptions({ on: m.on, lang: m.lang }, by); return; }
       case 'captionList': { need('listen');
         const qs = str(m.q, 100).trim(), before = Number(m.before) || Date.now() + 1;
@@ -168,7 +168,6 @@ class Hub {
       }
       case 'perms': return b.permList(gid);
       case 'audit': if (c.role !== 'owner') throw new Error('Only the bot owner can view the audit log.'); return audit.query({ botId: b.id, source: str(m.source, 10), text: str(m.q, 100).trim(), before: m.before });
-      case 'roles': return b.roles(gid);
       default: throw new Error('Unknown action.');
     }
   }

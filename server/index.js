@@ -236,8 +236,7 @@ app.get('/api/bots', need, (req, res) => {
   }));
 });
 app.post('/api/bots', need, wrap((req, res) => {
-  const name = String(req.body?.name || '').trim().slice(0, 40), token = String(req.body?.token || '').trim();
-  if (!name) throw fail('Give the bot a name.');
+  const name = require('./access').botName(req.body?.name), token = String(req.body?.token || '').trim();
   if (!(DEMO && token === 'demo') && !TOKEN_RE.test(token)) throw fail('That does not look like a bot token.');
   if (q('SELECT COUNT(*) n FROM bots WHERE owner_id=?').get(req.acct.id).n >= 10) throw fail('Limit is 10 bots per account.');
   const r = q('INSERT INTO bots(owner_id,name,token,created) VALUES(?,?,?,?)').run(req.acct.id, name, token === 'demo' ? 'demo' : enc(token), Date.now());
@@ -245,7 +244,7 @@ app.post('/api/bots', need, wrap((req, res) => {
 }));
 app.patch('/api/bots/:id', need, botAccess('owner'), wrap((req, res) => {
   const { name, token } = req.body || {};
-  if (name) { const n = String(name).trim().slice(0, 40); q('UPDATE bots SET name=? WHERE id=?').run(n, req.bot.id); req.bot.name = n; }
+  if (name) { const n = require('./access').botName(name, req.bot.id); q('UPDATE bots SET name=? WHERE id=?').run(n, req.bot.id); req.bot.name = n; }
   if (token) { if (!TOKEN_RE.test(String(token).trim())) throw fail('That does not look like a bot token.'); q('UPDATE bots SET token=? WHERE id=?').run(enc(String(token).trim()), req.bot.id); req.bot.stop(); startBot(q('SELECT * FROM bots WHERE id=?').get(req.bot.id)); }
   else hub.toBot(req.bot.id, { t: 'bot', info: req.bot.info() });
   res.json({ ok: true });
@@ -350,7 +349,7 @@ app.put('/api/bots/:id/settings', need, botAccess('owner'), wrap((req, res) => {
   if (![0, 5, 10, 15, 30, 60].includes(idle)) throw fail('Bad idle value.');
   const pick = (k, ok, d) => k in b ? (ok.includes(Number(b[k])) ? Number(b[k]) : (() => { throw fail('Bad value.'); })()) : cur[k] || d;
   req.bot.settings = { ...cur, idleLeave: idle, autoRejoin: 'autoRejoin' in b ? !!b.autoRejoin : cur.autoRejoin !== false,
-    histLimit: pick('histLimit', [15, 30, 50, 100], 15), queueLimit: pick('queueLimit', [50, 100, 200, 500], 100), resumeMusic: 'resumeMusic' in b ? !!b.resumeMusic : cur.resumeMusic !== false, duckTalk: 'duckTalk' in b ? !!b.duckTalk : cur.duckTalk !== false, voiceFilter: 'voiceFilter' in b ? !!b.voiceFilter : cur.voiceFilter !== false }; q('UPDATE bots SET settings=? WHERE id=?').run(JSON.stringify(req.bot.settings), req.bot.id);
+    histLimit: pick('histLimit', [15, 30, 50, 100], 15), queueLimit: pick('queueLimit', [50, 100, 200, 500], 100), soundLimit: pick('soundLimit', [2, 4, 8, 12, 16, 24], 8), resumeMusic: 'resumeMusic' in b ? !!b.resumeMusic : cur.resumeMusic !== false, duckTalk: 'duckTalk' in b ? !!b.duckTalk : cur.duckTalk !== false, voiceFilter: 'voiceFilter' in b ? !!b.voiceFilter : cur.voiceFilter !== false }; q('UPDATE bots SET settings=? WHERE id=?').run(JSON.stringify(req.bot.settings), req.bot.id);
   hub.toBot(req.bot.id, { t: 'bot', info: req.bot.info() }); res.json({ ok: true });
 }));
 
@@ -387,8 +386,12 @@ setInterval(() => q('DELETE FROM transcripts WHERE ts<?').run(Date.now() - 30 * 
 sched.start(hub);
 backup.auto();
 const CD = path.join(__dirname, '../certs');
-const server = fs.existsSync(CD + '/key.pem') ? require('https').createServer({ key: fs.readFileSync(CD + '/key.pem'), cert: fs.readFileSync(CD + '/cert.pem') }, app) : http.createServer(app);
-hub.attach(server);
-server.listen(PORT, () => console.log(`VoiceLink on ${fs.existsSync(CD + "/key.pem") ? "https" : "http"}://localhost:${PORT}${DEMO ? ' (DEMO)' : ''}`));
+const TLS = fs.existsSync(CD + '/key.pem') && { key: fs.readFileSync(CD + '/key.pem'), cert: fs.readFileSync(CD + '/cert.pem') };
+// HOST may list several addresses ("192.168.1.40,127.0.0.1") so Tailscale Serve can take the same port on the Tailscale IP. Unset = all interfaces.
+for (const h of (process.env.HOST || '').split(',').map((x) => x.trim()).filter(Boolean).concat(process.env.HOST ? [] : [undefined])) {
+  const server = TLS ? require('https').createServer(TLS, app) : http.createServer(app);
+  hub.attach(server);
+  server.listen(PORT, h, () => console.log(`VoiceLink on ${TLS ? 'https' : 'http'}://${h || 'localhost'}:${PORT}${DEMO ? ' (DEMO)' : ''}`));
+}
 const bye = () => { for (const b of hub.bots.values()) { for (const s of b.sessions?.values() || []) { try { clips.suspend(s); } catch {} try { s.saveNow(); } catch {} } b.stop(true); } process.exit(0); };
 process.on('SIGINT', bye); process.on('SIGTERM', bye);

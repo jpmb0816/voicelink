@@ -5,6 +5,8 @@ const { Session } = require('./session');
 const { q } = require('./db');
 const integ = require('./integrations');
 const audit = require('./audit');
+const panel = require('./panel');
+const access = require('./access');
 
 const CMD = new SlashCommandBuilder().setName('vl').setDescription('VoiceLink bot control')
   .addSubcommand((s) => s.setName('join').setDescription('Join a voice channel (default: yours)').addChannelOption((o) => o.setName('channel').setDescription('Voice channel').addChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice)))
@@ -22,9 +24,13 @@ const CMD = new SlashCommandBuilder().setName('vl').setDescription('VoiceLink bo
   .addSubcommand((s) => s.setName('recordme').setDescription('Choose if your own voice may be recorded').addBooleanOption((o) => o.setName('allow').setDescription('False = never record me').setRequired(true)))
   .addSubcommand((s) => s.setName('replay').setDescription('Replay a recent phrase or sound').addIntegerOption((o) => o.setName('n').setDescription('1 = most recent').setMinValue(1).setMaxValue(15)))
   .addSubcommand((s) => s.setName('follow').setDescription('Follow a user between channels (empty = stop)').addUserOption((o) => o.setName('user').setDescription('User')))
-  .addSubcommand((s) => s.setName('allow').setDescription('Allow a user or role to use /vl').addMentionableOption((o) => o.setName('target').setDescription('User or role').setRequired(true)))
-  .addSubcommand((s) => s.setName('deny').setDescription('Remove a user or role').addMentionableOption((o) => o.setName('target').setDescription('User or role').setRequired(true)))
-  .addSubcommand((s) => s.setName('perms').setDescription('List who can use /vl'))
+  .addSubcommand((s) => s.setName('allow').setDescription('Give a user access to /vl or the soundboard').addUserOption((o) => o.setName('target').setDescription('User').setRequired(true))
+    .addStringOption((o) => o.setName('access').setDescription('What to allow (default: commands)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' })))
+  .addSubcommand((s) => s.setName('deny').setDescription('Take access away from a user').addUserOption((o) => o.setName('target').setDescription('User').setRequired(true))
+    .addStringOption((o) => o.setName('access').setDescription('What to remove (default: everything)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' })))
+  .addSubcommand((s) => s.setName('perms').setDescription('List who can use /vl and the soundboard'))
+  .addSubcommand((s) => s.setName('sounds').setDescription('Open your private soundboard'))
+  .addSubcommand((s) => s.setName('soundpanel').setDescription('Post a button here that opens the soundboard'))
   .toJSON();
 
 class Bot {
@@ -60,7 +66,8 @@ class Bot {
     c.on('channelUpdate', (o, n) => n.guild && this.emitRoom(n.guild.id));
     c.on('messageCreate', (m) => { if (m.guild) this.hub.toChatWatchers(this, m.guild.id, m.channelId, () => ({ t: 'chat', m: this.msg(m) })); }); // only sent to panels that have this chat open
     c.on('interactionCreate', (i) => i.isStringSelectMenu() && i.customId === 'vlyt' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music' }, () => this.onPick(i)).catch((e) => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
-    c.on('interactionCreate', (i) => i.isChatInputCommand() && i.commandName === 'vl' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.' + i.options.getSubcommand(false) }, () => this.onCommand(i)).catch((e) => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
+    c.on('interactionCreate', (i) => i.isMessageComponent() && i.customId.startsWith('vlsb:') && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.sounds' }, () => panel.onComponent(this, i)).catch((e) => this.log(`Soundboard panel: ${e.message}`)));
+    c.on('interactionCreate', (i) => i.isChatInputCommand() && i.commandName === 'vl' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.' + i.options.getSubcommand(false) }, () => this.onCommand(i)).catch((e) => i[i.deferred || i.replied ? 'followUp' : 'reply']({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
     c.on('error', (e) => this.log(`Client error: ${e.message}`));
     try { await c.login(this.token); }
     catch (e) {
@@ -86,7 +93,6 @@ class Bot {
   memberName(gid, uid) { const g = this.client?.guilds.cache.get(gid); return g?.members.cache.get(uid)?.displayName || this.client?.users.cache.get(uid)?.username || 'Unknown'; }
   humansIn(gid, cid) { const c = this.client?.guilds.cache.get(gid)?.channels.cache.get(cid); return c ? c.members.filter((m) => !m.user.bot).size : 0; }
   hasGuild(gid) { return !!this.client?.guilds.cache.has(gid); }
-  roles(gid) { const g = this.client.guilds.cache.get(gid); return [...g.roles.cache.values()].filter((r) => r.id !== g.id).map((r) => ({ id: r.id, name: r.name })); }
   where(gid, cid) { const g = this.client?.guilds.cache.get(gid); return `${g?.name || 'server'} / ${g?.channels.cache.get(cid)?.name || 'room'}`; }
   room(gid) {
     const g = this.client?.guilds.cache.get(gid); if (!g) return null;
@@ -232,20 +238,18 @@ class Bot {
 
   // ---- slash commands ----
   allowed(i) {
-    if (this.owners.has(i.user.id) || i.memberPermissions?.has(P.ManageGuild)) return 'admin';
-    const rows = q('SELECT type,target FROM cmd_perms WHERE bot_id=? AND guild_id=?').all(this.id, i.guildId);
-    const roles = i.member?.roles?.cache;
-    return rows.some((r) => (r.type === 'user' && r.target === i.user.id) || (r.type === 'role' && roles?.has(r.target))) ? 'user' : null;
+    const a = access.access(this, i); return a.has('admin') ? 'admin' : a.has('commands') ? 'user' : null;
   }
   async onCommand(i) {
     const eph = (content) => i.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
     if (!i.guild) return eph('Use this in a server.');
     const lvl = this.allowed(i), sub = i.options.getSubcommand();
     if (sub === 'recordme') { const on = i.options.getBoolean('allow'); require('./clips').optOut(this.sess(i.guildId), i.user.id, !on, true, i.user.username); return eph(on ? 'Your voice can be recorded.' : 'Your voice will not be recorded from now on. Clips already saved are not changed.'); } // open to everyone
+    if (sub === 'sounds') return panel.open(this, i); // has its own permissions
     if (!lvl) return eph('You are not allowed to use this bot.');
     const s = this.sess(i.guildId), by = `${i.user.username} (Discord)`;
     this.emitEvent('command', { guildId: i.guildId, userId: i.user.id, user: i.user.username, command: sub });
-    if (['allow', 'deny', 'perms'].includes(sub) && lvl !== 'admin') return eph('Only the bot owner or server managers can change permissions.');
+    if (['allow', 'deny', 'perms', 'soundpanel'].includes(sub) && lvl !== 'admin') return eph('Only the bot owner or server managers can do this.');
     switch (sub) {
       case 'join': case 'move': {
         const ch = i.options.getChannel('channel') || i.member.voice?.channel;
@@ -282,21 +286,19 @@ class Bot {
         if (u) { const vc = (await i.guild.members.fetch(u.id).catch(() => null))?.voice?.channelId; if (vc && vc !== s.channelId) await s.join(vc, 'Follow').catch(() => {}); }
         return eph(u ? `Following ${u.username}.` : 'Follow off.'); }
       case 'allow': case 'deny': {
-        const t = i.options.getMentionable('target'), type = t.constructor.name === 'Role' ? 'role' : 'user';
-        if (sub === 'allow') q('INSERT OR REPLACE INTO cmd_perms(bot_id,guild_id,type,target) VALUES(?,?,?,?)').run(this.id, i.guildId, type, t.id);
-        else q('DELETE FROM cmd_perms WHERE bot_id=? AND guild_id=? AND target=?').run(this.id, i.guildId, t.id);
-        this.log(`${by} ${sub === 'allow' ? 'allowed' : 'removed'} ${type} ${t.name || t.displayName || t.user?.username}`);
-        this.hub.toBot(this.id, { t: 'perms' });
-        return eph(`${sub === 'allow' ? 'Allowed' : 'Removed'} <${type === 'role' ? '@&' : '@'}${t.id}>.`);
+        const u = i.options.getUser('target'), one = i.options.getString('access'), list = one ? [one] : sub === 'allow' ? ['commands'] : access.ACCESS;
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        if (sub === 'allow') await access.grant(this, i.guildId, u.id, list, by); else access.revoke(this, i.guildId, u.id, list, by);
+        return i.editReply({ content: `${sub === 'allow' ? 'Allowed' : 'Removed'} <@${u.id}>: ${list.map((a) => access.LABEL[a]).join(', ')}.`, allowedMentions: { parse: [] } });
       }
-      case 'perms': { const rows = q('SELECT type,target FROM cmd_perms WHERE bot_id=? AND guild_id=?').all(this.id, i.guildId);
-        return eph(rows.length ? rows.map((r) => `<${r.type === 'role' ? '@&' : '@'}${r.target}>`).join(', ') : 'Only the owner and server managers.'); }
+      case 'soundpanel': return panel.post(i);
+      case 'perms': return eph(access.list(this, i.guildId).map((g) => `**${access.LABEL[g.key]}**: ${g.users.map((u) => `<@${u.id}>`).join(', ') || 'nobody'}`).join('\n').slice(0, 1900) + '\nThe bot owner and server managers always have access.');
     }
   }
-  // resolve names for permissions list in web panel
-  permList(gid) {
-    const g = this.client?.guilds.cache.get(gid);
-    return q('SELECT type,target FROM cmd_perms WHERE bot_id=? AND guild_id=?').all(this.id, gid).map((r) => ({ ...r, name: r.type === 'role' ? g?.roles.cache.get(r.target)?.name : g?.members.cache.get(r.target)?.displayName || this.client?.users.cache.get(r.target)?.username }));
-  }
+  // Access tab
+  permList(gid) { return access.list(this, gid); }
+  permGrant(gid, uid, list, by) { return access.grant(this, gid, uid, list, by); }
+  permRevoke(gid, uid, list, by) { return access.revoke(this, gid, uid, list, by); }
+  memberSearch(gid, text) { return access.search(this, gid, text); }
 }
 module.exports = { Bot };

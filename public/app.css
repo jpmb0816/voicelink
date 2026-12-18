@@ -237,3 +237,10 @@ progress{height:6px;border:0;border-radius:3px;background:var(--p3);accent-color
 .arr{cursor:grab;user-select:none;-webkit-user-select:none}.arr .dsplay{cursor:inherit}.dscard.arr{border-style:dashed}.arr.drag{cursor:grabbing;opacity:.6;outline:2px solid var(--acc)}
 .dhandle{display:grid;place-items:center;width:36px;height:36px;color:var(--mut);touch-action:none;flex:none}.dscard .dhandle{position:absolute;top:0;right:0}
 .dsrm{top:auto;bottom:2px;left:2px;min-height:0;width:26px;height:24px;padding:0}
+/* access tab */
+.accbox{background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:14px;display:flex;flex-direction:column;gap:8px}
+.accic{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:rgba(123,108,255,.18);color:var(--acc2);flex:none}
+.accbtns{flex-wrap:wrap}.acclist{display:flex;flex-direction:column;max-height:320px;overflow:auto}.accnone{border-top:1px solid var(--line);padding-top:10px}
+.who{display:flex;align-items:center;gap:10px;width:100%;padding:8px 2px;border:0;border-top:1px solid var(--line);background:none;text-align:left}
+button.who{cursor:pointer}button.who:hover{background:var(--p3)}
+.cmdrow{display:flex;flex-wrap:wrap;gap:2px 12px;justify-content:space-between}

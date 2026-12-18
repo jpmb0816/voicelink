@@ -155,4 +155,4 @@ function routes(app, { need, botAccess, wrap, hub }) {
     const s = sound(req); q(req.body?.on ? 'INSERT OR IGNORE INTO sound_favs VALUES(?,?)' : 'DELETE FROM sound_favs WHERE account_id=? AND sound_id=?').run(req.acct.id, s.id); res.json({ ok: true });
   }));
 }
-module.exports = { list, checkLimit, addSound, playEntrance, discordFile, routes };
+module.exports = { list, boards, checkLimit, addSound, playEntrance, discordFile, routes };

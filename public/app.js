@@ -940,7 +940,7 @@ function dsPanel() {
       h('button', { class: 'btn sm pri', disabled: !SSEL.size, onclick: copySoundsModal }, ic('copy', 'sm'), 'Copy to bot')) : null,
     h('label', { class: 'row small', title: 'Plays the sound in your browser at the same time as in Discord, so you hear it instantly. Mute or deafen yourself in Discord to avoid hearing it twice.' },
       h('input', { type: 'checkbox', checked: !!LS.get('monitor', false), onchange: (e) => { LS.set('monitor', e.target.checked); if (!e.target.checked) monitorStop(); } }), h('span', { class: 'grow' }, 'Also play in my browser (hear it instantly)')),
-    ctl ? h('label', { class: 'row small', title: 'On: a new sound plays over the ones already playing (up to 8). Off: it replaces them.' }, h('input', { type: 'checkbox', checked: LS.get('multi', true), onchange: (e) => LS.set('multi', e.target.checked) }), h('span', { class: 'grow' }, 'Play sounds at the same time')) : null,
+    ctl ? h('label', { class: 'row small', title: 'On: a new sound plays over the ones already playing (limit is in the bot settings). Off: it replaces them.' }, h('input', { type: 'checkbox', checked: LS.get('multi', true), onchange: (e) => LS.set('multi', e.target.checked) }), h('span', { class: 'grow' }, 'Play sounds at the same time')) : null,
     !cust && ctl ? h('label', { class: 'row small', title: "When Discord's soundboard can't play a sound, the bot plays the file itself. Off keeps those sounds locked." }, h('input', { type: 'checkbox', checked: viaBot, onchange: (e) => { LS.set('dsbot', e.target.checked); renderSide(); } }), h('span', { class: 'grow' }, 'Play locked sounds as custom sounds')) : null,
     cust && ctl ? h('div', { class: 'row small' }, h('label', { class: 'row grow', title: 'Set a key in Edit. Works only while this page is focused.' }, h('input', { type: 'checkbox', checked: LS.get('hkon', true), onchange: (e) => LS.set('hkon', e.target.checked) }), 'Sound hotkeys'), h('button', { class: 'btn sm', onclick: entranceModal }, 'Entrance sounds')) : null,
     (sub === 'guild' || sub === 'def') && DS?.blocked ? h('div', { class: 'dsnote' }, ic('lock', 'sm'), h('span', {}, DS.blocked + (inV && viaBot ? ' Sounds play through the bot like custom sounds instead.' : ''))) : null,
@@ -1349,24 +1349,49 @@ function hookModal() {
 }
 const RIGHT_L = { listen: 'Listen', chat: 'Room chat', talk: 'Talk (mic)', tts: 'TTS', sound: 'Soundboard', move: 'Join / move / leave', self: 'Mute, deafen, nickname', moderate: 'Moderate members', follow: 'Follow users', schedule: 'Schedules', captions: 'Captions', record: 'Record & clips' };
 const RIGHT_D = { listen: 'Hear the voice room', chat: 'Read and send room chat', talk: 'Speak through the bot', tts: 'Send text-to-speech', sound: 'Play and upload sounds', move: 'Control where the bot is', self: 'Bot mute, deafen and nickname', moderate: 'Server mute, move, disconnect people', follow: 'Make the bot follow someone', schedule: 'Create and run schedules', captions: 'Turn live captions on or off', record: 'Record everyone, edit, download and delete clips' };
-let ROLES = null;
-async function loadPerms() { try { S.perms = await act('perms'); if (S.role === 'owner') ROLES = await act('roles'); if (S.tab === 'access') renderSide(); } catch {} }
+const ACC = { // permission -> icon, name, what it allows
+  commands: ['list', 'Commands', 'All /vl commands: join, leave, TTS, music, stop and more.'],
+  sounds: ['music', 'Custom sounds', 'Play your custom soundboards from the private panel in Discord.'],
+  discord: ['lock', 'Discord sounds', 'Play Discord soundboard sounds, locked ones too.'],
+};
+const VL_CMDS = [
+  ['Voice', [['join [channel]', 'Join a voice channel'], ['move <channel>', 'Move the bot'], ['leave', 'Disconnect'], ['mute', 'Mute or unmute the bot'], ['deafen', 'Deafen or undeafen the bot'], ['follow [user]', 'Follow someone; empty = stop']]],
+  ['Audio', [['tts <text> [lang]', 'Speak text'], ['music <query>', 'Search and play music'], ['skip', 'Next song'], ['pause', 'Pause or resume music'], ['replay [n]', 'Play a recent sound again'], ['stop', 'Stop everything']]],
+  ['Soundboard', [['sounds', 'Open your private soundboard'], ['soundpanel', 'Post a button that opens it (managers)']]],
+  ['Recording', [['clip [seconds]', 'Save and post the last moments'], ['recordme <allow>', 'Choose if you may be recorded (everyone)']]],
+  ['Access (managers)', [['allow <user> [access]', 'Give access'], ['deny <user> [access]', 'Take access away'], ['perms', 'Show who has access']]],
+];
+async function loadPerms() { try { S.perms = await act('perms'); if (S.tab === 'access') renderSide(); } catch {} }
+const whoRow = (u, end, tag = 'div', p = {}) => h(tag, { class: 'who', ...p }, u.avatar ? h('img', { class: 'av', src: u.avatar, alt: '' }) : h('div', { class: 'av row' }, ic('user', 'sm')),
+  h('div', { class: 'grow' }, h('div', { class: 'ell' }, u.name || u.username || 'Unknown user'), h('div', { class: 'small mut ell' }, u.username ? '@' + u.username : u.id)), end);
+function grantModal(pre) {
+  let user = null, t, seq = 0, close;
+  const on = new Set(pre ? [pre] : []), res = h('div', { class: 'acclist' }), err = h('p', { class: 'small bad hide', role: 'alert' });
+  const show = (...x) => res.replaceChildren(...x), note = (x) => show(h('p', { class: 'small mut' }, x));
+  const save = h('button', { class: 'btn pri', disabled: true, onclick: () => { save.disabled = true; err.classList.add('hide');
+    act('permAdd', { target: user.id, access: [...on] }).then((p) => { S.perms = p; close(); renderSide(); toast('Access given'); }).catch((e) => { err.textContent = e.message; err.classList.remove('hide'); check(); }); } }, ic('check', 'sm'), 'Give access');
+  const check = () => { save.disabled = !user || !on.size; };
+  const pick = (u) => { user = u; inp.classList.add('hide'); show(whoRow(u, h('button', { class: 'btn sm', onclick: () => { user = null; inp.value = ''; inp.classList.remove('hide'); show(); check(); inp.focus(); } }, 'Change'))); check(); };
+  const find = () => { const v = inp.value.trim(), n = ++seq; clearTimeout(t); if (!v) return show();
+    t = setTimeout(() => act('memberSearch', { q: v }).then((l) => { if (n !== seq || user) return; l.length ? show(...l.map((u) => whoRow(u, null, 'button', { onclick: () => pick(u) }))) : note('No one found in this server.'); }).catch((e) => { if (n === seq && !user) note(e.message); }), 300); };
+  const inp = h('input', { type: 'search', placeholder: 'Name, username or user ID', 'aria-label': 'Find a user', oninput: find });
+  close = modal('Give access', h('div', { class: 'col' }, h('b', {}, 'Who'), inp, res, h('b', {}, 'What they can use'),
+    Object.entries(ACC).map(([k, [, l, d]]) => h('label', { class: 'switch' }, h('span', {}, l, h('div', { class: 'small mut' }, d)), h('input', { type: 'checkbox', checked: on.has(k), onchange: (e) => { e.target.checked ? on.add(k) : on.delete(k); check(); } }))), err), [save]);
+  setTimeout(() => inp.focus(), 40);
+}
 function accessPanel() {
-  const own = S.role === 'owner';
   if (!S.guildId) return h('div', { class: 'empty' }, 'Select a server.');
-  let type = 'user';
-  const idIn = h('input', { type: 'text', placeholder: 'Discord user ID', inputmode: 'numeric', 'aria-label': 'Discord user ID' });
-  const roleSel = h('select', { class: 'hide', 'aria-label': 'Role' }, (ROLES || []).map((r) => h('option', { value: r.id }, r.name)));
-  const seg = h('div', { class: 'seg' }, ['user', 'role'].map((k) => h('button', { class: k === type ? 'on' : '', onclick: (e) => { type = k; seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget)); idIn.classList.toggle('hide', k === 'role'); roleSel.classList.toggle('hide', k !== 'role'); } }, k === 'user' ? 'User' : 'Role')));
-  let close;
-  const grant = () => { close = modal('Grant access', h('div', { class: 'col' }, seg, idIn, roleSel), [h('button', { class: 'btn pri', onclick: add }, ic('plus', 'sm'), 'Add')]); };
-  const add = () => act('permAdd', { type, target: type === 'role' ? roleSel.value : idIn.value.trim() }).then((p) => { S.perms = p; close(); renderSide(); toast('Access granted'); }).catch(errT);
+  const own = S.role === 'owner', L = Array.isArray(S.perms) ? S.perms : [];
+  const drop = async (u, k) => { if (await confirmBox(`Remove "${ACC[k][1]}" from ${u.name || u.id}?`, 'Remove')) act('permDel', { target: u.id, access: [k] }).then((p) => { S.perms = p; renderSide(); toast('Access removed'); }).catch(errT); };
   return [
-    h('div', { class: 'col' }, h('b', {}, `Who can use /vl in ${S.room?.guild.name || 'this server'}`), h('p', { class: 'small mut' }, 'The bot owner (Discord app owner) and members with Manage Server can always use it. Add other users or roles here, or use /vl allow in Discord.')),
-    h('div', { class: 'list' }, S.perms.length ? S.perms.map((p) => h('div', { class: 'li' }, h('span', { class: 'badge ' + (p.type === 'role' ? 'acc' : '') }, p.type === 'role' ? 'Role' : 'User'), h('span', { class: 'grow ell' }, p.name || p.target), p.name ? h('span', { class: 'small mut' }, p.target) : null,
-      own ? h('button', { class: 'btn icon sm ghost', 'aria-label': 'Remove', onclick: () => act('permDel', { target: p.target }).then((x) => { S.perms = x; renderSide(); }).catch(errT) }, ic('trash', 'sm')) : null)) : h('p', { class: 'mut small' }, 'No extra users or roles.')),
-    h('div', { class: 'row' }, own ? h('button', { class: 'btn pri', onclick: grant }, ic('plus', 'sm'), 'Grant access') : null,
-      h('button', { class: 'btn', onclick: () => modal('Discord commands', h('div', { class: 'col' }, ['/vl join [channel]', '/vl move <channel>', '/vl leave', '/vl mute · /vl deafen', '/vl tts <text> [lang]', '/vl stop', '/vl follow [user]', '/vl allow <user|role> · /vl deny', '/vl perms'].map((t) => h('code', {}, t)))) }, ic('list', 'sm'), 'Discord commands')),
+    h('div', { class: 'col' }, h('b', {}, `Access in ${S.room?.guild.name || 'this server'}`), h('p', { class: 'small mut' }, 'Choose who can use this bot from Discord, one permission at a time. The bot owner and members with Manage Server always have full access.')),
+    h('div', { class: 'row accbtns' }, own ? h('button', { class: 'btn pri', onclick: () => grantModal() }, ic('plus', 'sm'), 'Give access') : null,
+      h('button', { class: 'btn', onclick: () => modal('Discord commands', h('div', { class: 'col' }, VL_CMDS.map(([t, l]) => h('div', { class: 'sec' }, h('b', {}, t), l.map(([c, d]) => h('div', { class: 'cmdrow' }, h('code', {}, '/vl ' + c), h('span', { class: 'small mut' }, d))))))) }, ic('list', 'sm'), 'Discord commands')),
+    L.map(({ key: k, users }) => h('section', { class: 'accbox', 'aria-label': ACC[k][1] },
+      h('div', { class: 'row' }, h('span', { class: 'accic' }, ic(ACC[k][0], 'sm')), h('b', { class: 'grow' }, ACC[k][1]), h('span', { class: 'badge' }, users.length === 1 ? '1 person' : `${users.length} people`),
+        own ? h('button', { class: 'btn icon sm ghost', title: `Give someone ${ACC[k][1]}`, 'aria-label': `Give someone ${ACC[k][1]}`, onclick: () => grantModal(k) }, ic('plus', 'sm')) : null),
+      h('p', { class: 'small mut' }, ACC[k][2]),
+      users.length ? h('div', { class: 'acclist' }, users.map((u) => whoRow(u, own ? h('button', { class: 'btn icon sm ghost', title: 'Remove', 'aria-label': `Remove ${ACC[k][1]} from ${u.name || u.id}`, onclick: () => drop(u, k) }, ic('trash', 'sm')) : null))) : h('p', { class: 'small mut accnone' }, 'Nobody added yet.'))),
   ];
 }
 
@@ -1427,7 +1452,7 @@ async function botSettings() {
       h('span', { class: 'grow' }), i.status === 'offline' || i.status === 'error' ? h('button', { class: 'btn', onclick: () => power(true) }, ic('power', 'sm'), 'Start') : h('button', { class: 'btn', onclick: () => power(false) }, ic('power', 'sm'), 'Stop')),
     h('label', { class: 'switch' }, h('span', {}, 'Rejoin voice after restart', h('div', { class: 'small mut' }, 'Also reconnects automatically if the connection drops.')), h('input', { type: 'checkbox', checked: i.settings?.autoRejoin !== false, onchange: (e) => api(`/bots/${id}/settings`, { method: 'PUT', body: { autoRejoin: e.target.checked } }).then(() => toast('Saved')).catch(errT) })),
     h('div', { class: 'sec' }, h('b', {}, 'Saved history and queue'), h('p', { class: 'small mut' }, 'Kept across restarts, per server.'),
-      ...[['histLimit', 'Recently played items', [15, 30, 50, 100], 15], ['queueLimit', 'Music queue size (songs)', [50, 100, 200, 500], 100]].map(([k, l, opts, d]) => h('label', { class: 'f' }, l,
+      ...[['histLimit', 'Recently played items', [15, 30, 50, 100], 15], ['queueLimit', 'Music queue size (songs)', [50, 100, 200, 500], 100], ['soundLimit', 'Sounds playing at the same time', [2, 4, 8, 12, 16, 24], 8]].map(([k, l, opts, d]) => h('label', { class: 'f' }, l,
         h('select', { onchange: (e) => api(`/bots/${id}/settings`, { method: 'PUT', body: { [k]: +e.target.value } }).then(() => toast('Saved')).catch(errT) }, opts.map((o) => h('option', { value: o, selected: (i.settings?.[k] || d) === o }, String(o)))))),
       h('label', { class: 'switch' }, h('span', {}, 'Resume music after restart', h('div', { class: 'small mut' }, 'The song that was playing goes back to the top of the queue, at the same time.')),
         h('input', { type: 'checkbox', checked: i.settings?.resumeMusic !== false, onchange: (e) => api(`/bots/${id}/settings`, { method: 'PUT', body: { resumeMusic: e.target.checked } }).then(() => toast('Saved')).catch(errT) }))),

@@ -24,7 +24,6 @@ class DemoBot extends Bot {
   humansIn(gid, cid) { return (this.where2[cid] || []).length; }
   health() { return { gateway: 42 + (Math.random() * 8 | 0), sessions: [...this.sessions.values()].filter((s) => s.channelId).map((s) => ({ where: s.where(), ping: 18 + (Math.random() * 6 | 0), reconnects: s.reconnects, rejoining: false, listeners: this.hub.listeners(this.id, s.guildId), since: s.since })) }; }
   hasGuild(gid) { return G.some((g) => g.id === gid); }
-  roles() { return [{ id: '700000000000000001', name: 'Moderator' }, { id: '700000000000000002', name: 'DJ' }]; }
   guilds() { return G.map((g) => { const s = this.sessions.get(g.id), ch = g.channels.find((c) => c[0] === s?.channelId); return { id: g.id, name: g.name, icon: null, channelId: s?.channelId || null, channelName: ch?.[1] || null, lock: s?.lock?.username || null }; }); }
   where(gid, cid) { const g = G.find((x) => x.id === gid); return `${g?.name} / ${g?.channels.find((c) => c[0] === cid)?.[1] || 'room'}`; }
   room(gid) {
@@ -45,6 +44,9 @@ class DemoBot extends Bot {
   async sendChat(gid, text, by) { const m = { id: 'm' + Date.now(), author: { id: 'bot', name: this.name, avatar: av(9), bot: true }, content: text, ts: Date.now(), files: [] }; this.chat.push(m); this.hub.toGuild(this.id, gid, { t: 'chat', m }); if (by) this.log(`${by} sent a chat message`); }
   async memberAction(gid, uid, action, value, by) { const i = people.findIndex((p) => p.id === uid); if (i < 0) throw new Error('Member not found.'); this.flags[i] = this.flags[i] || {}; if (action === 'mute') this.flags[i].mm = !!value; else if (action === 'deafen') this.flags[i].md = !!value; else if (action === 'kick' || action === 'move') { for (const k in this.where2) this.where2[k] = this.where2[k].filter((x) => x !== i); if (action === 'move') (this.where2[value] = this.where2[value] || []).push(i); } this.log(`${by}: ${action} ${people[i].name}`); this.emitRoom(gid); }
   async setNick(gid, nick, by) { this.log(`${by} set nickname to "${nick || '(none)'}"`); }
-  permList(gid) { return require('./db').q('SELECT type,target FROM cmd_perms WHERE bot_id=? AND guild_id=?').all(this.id, gid).map((r) => ({ ...r, name: r.type === 'role' ? this.roles().find((x) => x.id === r.target)?.name : null })); }
+  permList(gid) { const { ACCESS } = require('./access'); this._acc ||= { commands: [0], sounds: [0, 1], discord: [] }; return ACCESS.map((key) => ({ key, users: this._acc[key].map((i) => ({ id: people[i].id, name: people[i].name, username: people[i].name.toLowerCase(), avatar: people[i].avatar })) })); }
+  async permGrant(gid, uid, list) { this.permList(gid); const i = people.findIndex((p) => p.id === uid); if (i < 0) throw new Error('That person is not in this server.'); for (const k of list) if (!this._acc[k].includes(i)) this._acc[k].push(i); }
+  async permRevoke(gid, uid, list) { this.permList(gid); for (const k of list) this._acc[k] = this._acc[k].filter((i) => people[i].id !== uid); }
+  async memberSearch(gid, t) { return people.filter((p) => p.name.toLowerCase().includes(t.toLowerCase())).map((p) => ({ id: p.id, name: p.name, username: p.name.toLowerCase(), avatar: p.avatar })); }
 }
 module.exports = { DemoBot };

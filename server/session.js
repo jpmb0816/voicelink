@@ -22,7 +22,6 @@ function pitch(x) { let best = 0, lag = 0;
     const r = e1 && e2 ? c / Math.sqrt(e1 * e2) : 0; if (r > best) { best = r; lag = l; } }
   return { p: best, lag }; }
 
-const MAX_LAYERS = 8; // sounds at the same time
 class Session {
   constructor(bot, guildId) {
     this.bot = bot; this.guildId = guildId;
@@ -185,10 +184,10 @@ class Session {
     if (this.queue.length >= 20) throw new Error('Queue is full (20).');
     item.id = Math.random().toString(36).slice(2, 9);
     if (item.yt) return item.add ? this.addMusic(item) : this.playMusic(item); // music plays in the background
-    const { multi, keep } = item, it = this.playing, c = this.curClip; delete item.multi; delete item.keep;
+    const { multi, keep, over } = item, it = this.playing, c = this.curClip; delete item.multi; delete item.keep; delete item.over;
     this.layers = this.layers || []; // sounds playing under the newest one: [{ item, clip }]
-    if (multi && it && !it.text && c) { // play together
-      this.layers.push({ item: it, clip: c }); if (this.layers.length >= MAX_LAYERS) this.dropLayer(this.layers[0]);
+    if ((over || (multi && !it?.text)) && it && c) { // play together
+      this.layers.push({ item: it, clip: c }); while (this.layers.length >= this.lim('sounds')) this.dropLayer(this.layers[0]);
     } else { // takes over at once; keep = only the newest sound is replaced (restart, seek)
       if (it) it.cancel = true;
       if (keep) { if (c) this.mixer.stopClip(c); } else { for (const l of this.layers) l.item.cancel = true; this.layers = []; this.mixer.stopClips(true); }
@@ -196,6 +195,12 @@ class Session {
     this.playing = null; this.curClip = null; this.ttsBusy = false; this.queue.length = 0;
     this.queue.push(item); this.emitQueue(); this.drain();
   }
+  playOver(item) { // Discord panel: never cuts off anything that is playing
+    if ((this.layers?.length || 0) + (this.playing ? 1 : 0) >= this.lim('sounds')) throw new Error(`${this.lim('sounds')} sounds are already playing. Try again in a moment.`);
+    if (this.playing && !this.curClip) throw new Error('Speech is about to start. Try again in a moment.');
+    this.enqueue({ ...item, over: true });
+  }
+  stopMine(uid) { for (const x of [...(this.layers || []).map((l) => l.item), this.playing]) if (x?.uid === uid) this.stopOne(x.id); }
   dropLayer(l) { l.item.cancel = true; this.layers = this.layers.filter((x) => x !== l); this.mixer.stopClip(l.clip); }
   stopOne(id) { // one sound; the rest keep playing
     const l = this.layers?.find((x) => x.item.id === id);
@@ -220,7 +225,7 @@ class Session {
       const n = this.layers?.length; if (n) { this.layers = this.layers.filter((l) => l.item !== item); if (this.layers.length !== n) this.emitQueue(); }
       return;
     }
-    const again = this.fxLoop && !item.cancel && !item.text && !this.queue.length && this.channelId; this.curClip = null;
+    const again = this.fxLoop && !item.cancel && !item.text && !item.uid && !this.queue.length && this.channelId; this.curClip = null;
     const next = !again && !this.queue.length && (this.layers = (this.layers || []).filter((l) => this.mixer.clips.includes(l.clip))).pop();
     if (next) { this.playing = next.item; this.curClip = next.clip; return this.emitQueue(); } // a sound still playing takes the player
     this.playing = null; this.ttsBusy = false; if (again) { const { id, cancel, ...c } = item; this.queue.push(c); } this.emitQueue(); this.drain();
@@ -290,7 +295,7 @@ class Session {
     this.emitQueue();
   }
   musicState() { if (!this.music) return null; const c = this.mixer.musicClip(); return { label: this.music.label, yt: this.music.yt, repeat: this.repeat || 'off', duckTalk: this.bot.settings?.duckTalk !== false, dur: this.music.dur || 0, pos: (c?.played || 0) * 0.02, paused: !!c?.paused, vol: this.mixer.musicVol, queue: (this.musicQ || []).map((x) => x.label) }; }
-  lim(k) { const st = this.bot.settings || {}; return k === 'hist' ? Number(st.histLimit) || 15 : Number(st.queueLimit) || 100; }
+  lim(k) { const st = this.bot.settings || {}; if (k === 'sounds') return Number(st.soundLimit) || 8; return k === 'hist' ? Number(st.histLimit) || 15 : Number(st.queueLimit) || 100; }
   saveState() { clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 1000); }
   saveNow() { clearTimeout(this._sv); { const clean = (x) => { const { id, cancel, add, ...c } = x; return c; };
     try { q('INSERT INTO sess_state(bot_id,guild_id,data) VALUES(?,?,?) ON CONFLICT(bot_id,guild_id) DO UPDATE SET data=excluded.data').run(this.bot.id, this.guildId,
