@@ -41,7 +41,7 @@ Then open `https://<server-ip>:3051` and click **Advanced → Proceed** on the c
 | Variable | Use |
 |---|---|
 | `PORT` | Default 3051 |
-| `HOST` | Bind addresses, comma-separated (e.g. `192.168.1.40,127.0.0.1` so Tailscale Serve can share the port). Unset = all |
+| `HOST` | Bind addresses, comma-separated (e.g. `192.168.1.x,127.0.0.1` so Tailscale Serve can share the port). Unset = all |
 | `VL_SECRET` | 64 hex chars, encrypts bot tokens. Unset = `data/secret.key` is generated. **Never change it on an existing install**: saved tokens stop decrypting |
 | `TRUST_PROXY` | Set (e.g. `1` or `loopback`) when behind a reverse proxy |
 | `VL_DATA`, `FFMPEG`, `YTDLP`, `PYTHON` | Custom paths |

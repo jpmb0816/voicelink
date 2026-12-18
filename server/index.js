@@ -387,7 +387,7 @@ sched.start(hub);
 backup.auto();
 const CD = path.join(__dirname, '../certs');
 const TLS = fs.existsSync(CD + '/key.pem') && { key: fs.readFileSync(CD + '/key.pem'), cert: fs.readFileSync(CD + '/cert.pem') };
-// HOST may list several addresses ("192.168.1.40,127.0.0.1") so Tailscale Serve can take the same port on the Tailscale IP. Unset = all interfaces.
+// HOST may list several addresses ("192.168.1.x,127.0.0.1") so Tailscale Serve can take the same port on the Tailscale IP. Unset = all interfaces.
 for (const h of (process.env.HOST || '').split(',').map((x) => x.trim()).filter(Boolean).concat(process.env.HOST ? [] : [undefined])) {
   const server = TLS ? require('https').createServer(TLS, app) : http.createServer(app);
   hub.attach(server);

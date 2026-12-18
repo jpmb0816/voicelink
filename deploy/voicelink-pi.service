@@ -5,9 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=jpmb0816
-WorkingDirectory=/home/jpmb0816/programming/voicelink
-EnvironmentFile=-/home/jpmb0816/programming/voicelink/.env
+User=YOUR_USER
+WorkingDirectory=/path/to/voicelink
+EnvironmentFile=-/path/to/voicelink/.env
 ExecStart=/usr/bin/node server/index.js
 Restart=always
 RestartSec=3
