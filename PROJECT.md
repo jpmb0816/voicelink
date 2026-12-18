@@ -29,6 +29,8 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Transcript search, skip silence, recording off, opt-out | Passed | |
 | Clip size limit (deletes oldest unkept) | Not tested | All of it. Try with clips you can lose |
 | Entrance sounds | Simulated: passed | Someone really joining a room |
+| Soundboard panel in Discord (`/vl sounds`, `/vl soundpanel`) | Simulated clicks: passed | Real clicks in a real call |
+| Access tab | Simulated and demo: passed | Real member search and names |
 | Sound hotkeys | Browser: passed | |
 | Music and Spotify | Real links, search and audio stream: passed (2026-12-15) | |
 | Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
@@ -40,7 +42,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - [ ] Confirm what "a toggle for turning off the recording" meant. Built as: recording off per server and per person. The "recording started" chat notice was kept on.
 
 ### Known problem
-- [ ] **The background service ignores `.env`.** The systemd unit sets only `PORT` and runs `node server/index.js`, which doesn't read the file (`npm start` does). It causes no harm today, because `.env` holds only the port. But a Freesound key, backup folder or transcription setting added there would do nothing. Fix: add `EnvironmentFile=-/home/jpmb0816/programming/voicelink/.env` to the unit, then daemon-reload and restart. Don't set a new `VL_SECRET` on an existing install: saved bot tokens would stop decrypting.
+- [x] **Fixed 2026-12-18: the service now reads `.env`** (`EnvironmentFile=` added). Values in `.env` override the unit's `Environment=` lines (HOST, TRUST_PROXY in the drop-in), so leave unused keys commented out, never empty.
 
 ### Skipped or parked by choice
 - Synced lyrics: parked 2026-12-16. Bots can't share a screen. If it comes back: a live lyrics message in chat plus a full-screen page in the Music tab, using LRCLIB for timed lyrics, following the playback position, with − / + timing buttons.
@@ -88,7 +90,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 **Integrations**: API keys and signed webhooks.
 **Background**: installable web app, lock-screen controls, auto-reconnect, bots rejoin after a restart.
 
-**Discord commands** (`/vl`): join, move, leave, mute, deafen, tts, stop, replay, music, skip, pause, clip, recordme, follow, allow, deny, perms. `recordme` is open to everyone; the rest need the app owner, Manage Server, or `/vl allow`.
+**Discord commands** (`/vl`): join, move, leave, mute, deafen, tts, stop, replay, music, skip, pause, clip, recordme, follow, allow, deny, perms, sounds, soundpanel. `sounds` has its own access (custom sounds / Discord sounds, `/vl allow`). `recordme` is open to everyone; the rest need the app owner, Manage Server, or `/vl allow`.
 
 ## 4. Limits
 | What | Limit |
@@ -134,6 +136,8 @@ Known behaviour
 | `server/session.js` | One bot in one server: voice connection, queue, music, captions |
 | `server/mixer.js` | Mixes audio into Opus frames, runs ffmpeg |
 | `server/clips.js` | Clips, recording, editor export, transcription jobs, storage |
+| `server/access.js` | Who may use a bot from Discord (per person and permission), unique bot names |
+| `server/panel.js` | Soundboard panel inside Discord |
 | `server/boards.js` | Boards, favourites, copying, entrance sounds |
 | `server/music.js`, `spotify.js` | YouTube search and streaming; Spotify links to song names |
 | `server/sfx.js`, `tts.js` | Sound import; neural voices |
@@ -154,7 +158,7 @@ Stored in `data/` (not in git): `voicelink.db`, `secret.key`, `sounds/`, `clips/
 | Tables | Hold |
 |---|---|
 | `accounts`, `sessions`, `settings` | Accounts, logins, server-wide settings |
-| `bots`, `shares`, `cmd_perms`, `sess_state` | Bots (encrypted token), sharing, `/vl` access, state restored after a restart |
+| `bots`, `shares`, `access_users`, `sess_state` | Bots (encrypted token), sharing, Discord access (`cmd_perms` is the old table), state restored after a restart |
 | `sounds`, `boards`, `board_items`, `sound_favs`, `sound_uses`, `entrances` | Sounds and how they are used |
 | `layouts` | Layout profiles: sort and order per view. Phrases are stored only as hashes |
 | `clips`, `clip_mode`, `clip_off`, `rec_out` | Clips with edits and transcripts; clip mode on; recording off; people opted out |
@@ -207,6 +211,9 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **2026-12-16**: sorting, drag and drop and layout profiles for sounds, Discord sounds and saved phrases.
 - **2026-12-16**: remove one or clear all in Recent (TTS, music, sounds, Discord sounds). Sound play counts stay for Most used.
 - **2026-12-17**: sounds can overlap (up to 8) and stop one by one; locked Discord sounds play through the bot (both have a toggle).
+- **2026-12-17**: private soundboard panel inside Discord with its own access types; the limit of sounds at the same time is a bot setting (default 8).
+- **2026-12-17**: bot names are unique; new Access tab: give one person one or more permissions, with a list per permission. Discord roles are not used for access.
+- **2026-12-18**: README rewritten (scope, setup, configuration, limits); the live service now reads `.env`.
 
 ---
 

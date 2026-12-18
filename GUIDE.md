@@ -1,6 +1,6 @@
 # VoiceLink — Run Guide
 
-Panel address: **https://192.168.1.157:3051** (any device on the same Wi-Fi).
+Panel address: **https://192.168.1.40:3051** (any device on the same Wi-Fi).
 First visit on a device: click **Advanced → Proceed** on the security warning (self-signed certificate).
 
 ---
