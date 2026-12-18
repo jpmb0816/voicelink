@@ -10,9 +10,8 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 ## 1. Status
 | Area | State |
 |---|---|
-| Platforms | Linux / Raspberry Pi (main, in daily use on a Pi 5) and Windows 10/11 (install and startup checked in CI, no real call yet) |
-| CI | GitHub Actions: install, certificate and server start on Ubuntu and Windows |
-| Automated tests | Only the CI start check. Checks were run with throwaway scripts, demo bots and fake audio |
+| Platforms | Linux / Raspberry Pi (main, in daily use on a Pi 5) and Windows 10/11 (not tested on real Windows yet) |
+| Automated tests | None in the repo. Checks were run with throwaway scripts, demo bots and fake audio |
 
 ### What has been checked
 | Feature | Checked with | Not checked yet |
@@ -35,7 +34,8 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 
 ## 2. Pending
 ### To do
-- [ ] Try a real call on Windows.
+- [ ] Test `install.ps1` and a real call on Windows.
+- [ ] Add CI back (removed 2026-12-18: GitHub account billing lock blocks Actions).
 - [ ] Try the "Not checked yet" list above in a real call. Start with `/vl clip`: it covers capture, export and posting.
 - [ ] Give the bot **Attach Files** in channels where clips are posted.
 - [ ] Confirm what "a toggle for turning off the recording" meant. Built as: recording off per server and per person. The "recording started" chat notice was kept on.
@@ -150,7 +150,7 @@ Known behaviour
 | `public/worklets.js`, `sw.js` | Audio worklets; service worker |
 | `install.sh`, `install.ps1`, `deploy/` | Installers (Linux, Windows) and systemd units |
 | `scripts/cert.js` | Self-signed HTTPS certificate (`npm run cert`) |
-| `docs/SETUP.md`, `.github/workflows/ci.yml` | Setup guide; CI |
+| `docs/SETUP.md` | Setup guide |
 
 ## 7. Data
 Stored in `data/` (not in git): `voicelink.db`, `secret.key`, `sounds/`, `clips/`, `cache/`, `tmp/`.

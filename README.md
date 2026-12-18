@@ -1,7 +1,5 @@
 # VoiceLink
 
-[![CI](https://github.com/jpmb0816/voicelink/actions/workflows/ci.yml/badge.svg)](https://github.com/jpmb0816/voicelink/actions/workflows/ci.yml)
-
 Web panel for Discord voice bots. Hear a voice room live, talk into it from your browser, play music, TTS (English, Tagalog, Taglish) and soundboards, record clips, and control the bot from the web, from Discord with `/vl`, or through an API. Supports multiple accounts and multiple bots.
 
 **Full setup guide (Discord bot, Linux / Raspberry Pi, Windows): [docs/SETUP.md](docs/SETUP.md)**. Developer notes: [PROJECT.md](PROJECT.md).
@@ -104,7 +102,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 ## Known limitations
 - Self-signed certificate: each device must accept the warning once, and it must be remade if the computer's IP changes.
 - No password reset: keep a second admin account.
-- Windows: installation and startup are checked automatically on every push (GitHub Actions); a full voice call on Windows has not been tested yet.
+- Windows: the installer and a real voice call on Windows have not been tested yet. Please report problems as an issue.
 - YouTube playback depends on yt-dlp; when music breaks, update it (re-run the installer).
 - Models bigger than Base are too slow for live captions on a Pi.
 - Hotkeys only work while the panel is focused.
@@ -113,7 +111,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 - Discord voice uses DAVE end-to-end encryption via `@snazzah/davey`; Discord changes to it may need a package update.
 
 ## Recent changes
-- **2026-12-18**: Windows support (`install.ps1`), full [setup guide](docs/SETUP.md), `npm run cert` on any system, MIT license, automatic install checks on Linux and Windows.
+- **2026-12-18**: Windows support (`install.ps1`), full [setup guide](docs/SETUP.md), `npm run cert` on any system, MIT license.
 - **2026-12-17**: Discord sound panel (`/vl sounds`, `/vl soundpanel`) with its own access types; new **Access** tab (per person, per permission, no Discord roles); unique bot names; sounds-at-once limit is a bot setting.
 - **2026-12-17**: up to 8 overlapping sounds with separate stop buttons; locked Discord sounds play through the bot.
 - **2026-12-16**: sorting, drag-and-drop and layout profiles; remove one / clear all in Recent; terms and privacy policy linked.
