@@ -18,7 +18,7 @@ function h(tag, p, ...kids) {
 }
 const NS = 'http://www.w3.org/2000/svg';
 function ic(n, cls = '') { const s = document.createElementNS(NS, 'svg'); s.setAttribute('class', 'i ' + cls); s.setAttribute('aria-hidden', 'true'); const u = document.createElementNS(NS, 'use'); u.setAttribute('href', '#i-' + n); s.append(u); return s; }
-const img = (src, cls = 'av', alt = '') => /^(https:\/\/(cdn|media)\.discordapp\.(com|net)\/|data:image\/svg\+xml)/.test(src || '') ? h('img', { class: cls, src, alt, loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: cls + ' row', style: null }, ic('user', 'sm'));
+const img = (src, cls = 'av', alt = '') => /^(https:\/\/(cdn|media)\.discordapp\.(com|net)\/|data:image\/svg\+xml)/.test(src || '') ? h('img', { class: cls, src, alt, referrerpolicy: 'no-referrer' }) : h('div', { class: cls + ' row', style: null }, ic('user', 'sm'));
 const time = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 function toast(msg, err) { const t = h('div', { class: 'toast' + (err ? ' err' : '') }, msg); $('#toasts').append(t); setTimeout(() => t.remove(), err ? 5000 : 2800); }
 const errT = (e) => toast(e.message || String(e), true);
@@ -370,14 +370,14 @@ async function renderMain() {
 }
 async function view(botId, guildId, quiet) {
   try {
-    const r = await req('view', { bot: botId, guild: guildId });
+    const r = await req('view', { bot: botId, guild: guildId }), b0 = S.botId === botId && S.room ? S.guildId : undefined;
     if (botId !== S.botId) return;
     Object.assign(S, { role: r.role, rights: r.rights, info: r.info, guilds: r.guilds, room: r.room, logs: r.logs, perms: r.perms, viewers: [] });
     if (!r.room && r.guilds.length) { const g = r.guilds.find((x) => x.channelId) || r.guilds[0]; return view(botId, g.id, quiet); }
     S.guildId = r.room?.guild.id || null; LS.set('last', { bot: botId, guild: S.guildId });
     if (S.listening) req('listen', { on: true }).catch(() => {});
     S.aud = { rows: [], source: '', q: '', more: false };
-    S.chatFor = undefined; if (!quiet) SSEL = null; DS = null; TOP = null; REC = null; TCH = null; MEM = null; S.chatCh = null; S.chatKey = null; S.queue = { playing: r.room?.playing, items: r.room?.queue || [], history: r.room?.history || [], music: r.room?.music, vols: r.room?.vols, fx: r.room?.fx };
+    S.chatFor = undefined; if (!quiet) SSEL = null; if (!quiet || b0 !== S.guildId) { DS = null; TOP = null; REC = null; TCH = null; MEM = null; } else if (S.tab === 'sounds') refreshDS(); S.chatCh = null; S.chatKey = null; S.queue = { playing: r.room?.playing, items: r.room?.queue || [], history: r.room?.history || [], music: r.room?.music, vols: r.room?.vols, fx: r.room?.fx };
     if (!quiet || S.tab === 'sounds') loadSounds();
     if (S.tab === 'access') loadPerms();
     if (S.tab === 'captions') loadCaps();
@@ -422,6 +422,7 @@ function renderBanners() {
   const b = $('#bans'); if (!b) return;
   const i = S.info || {}, r = S.room, out = [];
   if (i.status === 'error') out.push(h('div', { class: 'banner err' }, ic('power'), h('span', { class: 'grow' }, i.error || 'Bot error'), S.role === 'owner' ? h('button', { class: 'btn sm', onclick: botSettings }, 'Fix token') : null));
+  else if (i.status === 'connecting' && i.error) out.push(h('div', { class: 'banner' }, ic('power'), h('span', { class: 'grow' }, i.error)));
   else if (i.status === 'offline') out.push(h('div', { class: 'banner' }, ic('power'), h('span', { class: 'grow' }, 'Bot is offline.'), S.role === 'owner' ? h('button', { class: 'btn sm', onclick: () => power(true) }, 'Start') : null));
   if (i.warn) out.push(h('div', { class: 'banner' }, ic('chat'), h('span', { class: 'grow' }, i.warn)));
   if (lockedByOther()) {
@@ -442,7 +443,7 @@ function renderTabs() {
   $('#mtabs')?.replaceChildren(...mk(true)); $('#stabs')?.replaceChildren(...mk(false));
 }
 function setTab(k, mobile) {
-  ARR = null; if (k === 'room' || k === 'channels') S.mv = k; else { S.tab = k; S.mv = 'side'; if (S.tab !== 'chat' && S.chatKey) { act('chatClose').catch(() => {}); S.chatKey = null; } if (k === 'chat') openChat(); if (k === 'sounds') { loadSounds(); DS = null; TOP = null; REC = null; } if (k === 'tts') loadSounds().then(renderQueue); if (k === 'access') loadPerms(); if (k === 'captions') loadCaps(); if (k === 'clips') loadClips(); if (k === 'sched') loadSched(); if (k === 'integ') loadInteg(); }
+  ARR = null; if (k === 'room' || k === 'channels') S.mv = k; else { S.tab = k; S.mv = 'side'; if (S.tab !== 'chat' && S.chatKey) { act('chatClose').catch(() => {}); S.chatKey = null; } if (k === 'chat') openChat(); if (k === 'sounds') { loadSounds(); refreshDS(); } if (k === 'tts') loadSounds().then(renderQueue); if (k === 'access') loadPerms(); if (k === 'captions') loadCaps(); if (k === 'clips') loadClips(); if (k === 'sched') loadSched(); if (k === 'integ') loadInteg(); }
   $('#body')?.setAttribute('data-v', S.mv); renderTabs(); renderSide();
 }
 
@@ -732,8 +733,8 @@ function fxPlayer(F, t) {
       h('button', { class: 'btn icon pri', title: F.paused ? 'Resume' : 'Pause', 'aria-label': F.paused ? 'Resume' : 'Pause', disabled: !has, onclick: () => fc('pause') }, ic(F.paused || !has ? 'play' : 'pause')),
       h('button', { class: 'btn icon sm ghost', title: 'Forward 5 seconds', 'aria-label': 'Forward 5 seconds', disabled: !has || !d, onclick: () => fc('jump', { v: 5 }) }, '+5'),
       ib('stop', F.list?.length > 1 ? 'Stop all sounds' : 'Stop', () => { monitorStop(); act('stop').catch(errT); }, 'danger', !has), loop),
-    h('div', { class: 'row' }, h('span', { class: 'grow' }), ic('vol', 'sm'), h('div', { style: 'width:130px' }, vol), vl),
-    t !== 'tts' && F.list?.length > 1 ? h('div', { class: 'col' }, h('div', { class: 'small mut' }, `${F.list.length} sounds playing`), F.list.map((x) => h('div', { class: 'row' }, h('span', { class: 'grow ell', title: x.label }, x.label), ib('stop', `Stop ${x.label}`, () => { monitorStop(x.label); act('stopone', { id: x.id }).catch(errT); }, 'danger')))) : null);
+    h('div', { class: 'row' }, t !== 'tts' && F.list?.length > 1 ? h('button', { class: 'btn sm ghost', title: 'Sounds playing', onclick: (e) => pop(e.currentTarget, F.list.map((x) => ({ icon: 'stop', label: `Stop ${x.label}`, fn: () => { monitorStop(x.label); act('stopone', { id: x.id }).catch(errT); } }))) }, ic('list', 'sm'), `${F.list.length} playing`) : null,
+      h('span', { class: 'grow' }), ic('vol', 'sm'), h('div', { style: 'width:130px' }, vol), vl));
 }
 // Live graph of the music level (1 = full, 0.25 = turned down); samples 10x/s, drawn only while visible
 let ARTEL = null; // reuse the cover image so it does not blink on every update
@@ -802,7 +803,10 @@ async function addNamed(name, fn) {
 function saveTTS(t) { t = String(t || '').trim(); if (!t) return toast('Type something first', true); const name = prompt('Sound name', t.slice(0, 32)); if (name == null) return;
   addNamed(name, (name) => act('savesound', { board: curBoard(), text: t, lang: TTSS.lang, voice: TTSS.voice, rate: TTSS.rate, name })).then((n) => { if (n != null) { toast('Added to soundboard'); loadSounds(); } }).catch(errT); }
 let DS = null;
-async function loadDS() { try { DS = await api(`/bots/${S.botId}/dsounds?g=${S.guildId}`); } catch (e) { DS = { err: e.message }; } if (S.tab === 'sounds') renderSide(); }
+let DSK = null; // request in flight, so re-renders while loading do not fire duplicates
+async function loadDS() { const id = S.botId, g = S.guildId, k = `${id}/${g}`; if (!g) { DS = { err: 'Bot is not in a server yet.' }; return; } if (DSK === k) return; DSK = k; let d; try { d = await api(`/bots/${id}/dsounds?g=${g}`); } catch (e) { d = { err: e.message }; } finally { if (DSK === k) DSK = null; } if (id !== S.botId || g !== S.guildId) return; DS = d; if (S.tab === 'sounds') renderSide(); }
+// Refresh the Discord sound lists in the background, keeping the old ones on screen until the new ones arrive
+function refreshDS() { if (!S.botId || !S.guildId) return; const id = S.botId, g = S.guildId, u = `/bots/${id}/topsounds?g=${g}`; loadDS(); Promise.all([api(u), api(u + '&order=recent')]).then(([a, b]) => { if (id !== S.botId || g !== S.guildId) return; TOP = a; REC = b; if (S.tab === 'sounds') renderSide(); }).catch(() => {}); }
 // Opens in its own window; sounds go to the board that is open behind it.
 function importWin() {
   const add = (url, name, btn) => { if (btn) btn.disabled = true; return addNamed(name, (name) => api(`/bots/${S.botId}/sounds/import`, { method: 'POST', body: { url, name, board: curBoard() } })).then((n) => { if (n != null) { toast(`Added "${n || 'sound'}" to soundboard`); loadSounds(); } }).catch(errT).finally(() => { if (btn) btn.disabled = false; }); };
@@ -888,7 +892,7 @@ async function clearRecent(what, fn) { if (await confirmBox(`Clear all recent ${
 function dsPanel() {
   const ctl = can('sound'), inV = !!S.room?.channelId, dsOk = DS && !DS.err && !DS.blocked;
   if (!DS) loadDS(); if (!TOP) api(`/bots/${S.botId}/topsounds?g=${S.guildId}`).then((l) => { TOP = l; if (S.tab === 'sounds') renderSide(); }).catch(() => { TOP = []; });
-  const dEmo = (x) => x.emojiId ? h('img', { class: 'dsemo', src: `https://cdn.discordapp.com/emojis/${x.emojiId}.webp?size=64`, alt: '', loading: 'lazy' }) : (x.emoji ? h('span', { class: 'dsemo' }, x.emoji) : h('span', { class: 'dsemo' }, ic('vol')));
+  const dEmo = (x) => x.emojiId ? h('img', { class: 'dsemo', src: `https://cdn.discordapp.com/emojis/${x.emojiId}.webp?size=64`, alt: '' }) : (x.emoji ? h('span', { class: 'dsemo' }, x.emoji) : h('span', { class: 'dsemo' }, ic('vol')));
   const cEmo = (x) => h('span', { class: 'dsemo' }, x.emoji || ic('music'));
   const why = (dis) => !ctl ? "You don't have sound permission." : !inV ? 'Join a voice channel first' : dis;
   const refresh = () => setTimeout(() => { const u = `/bots/${S.botId}/topsounds?g=${S.guildId}`, id = S.botId; Promise.all([api(u), api(u + '&order=recent')]).then(([a, b]) => { if (id !== S.botId) return; TOP = a; REC = b; if (S.tab === 'sounds' && ['recent', 'top'].includes(SUB[SUB.snd !== 'dc' ? 'ds' : 'dc'])) renderSide(); }).catch(() => {}); }, 400);
@@ -1023,7 +1027,7 @@ function renderQueue() {
   }
   const now = fxPlayer(Q.fx, t);
   const opts = [['recent', t === 'tts' ? 'Recent TTS' : 'Recent sounds']];
-  if (t === 'sounds') { q.classList.toggle('hide', SUB.snd === 'dc' && !Q.fx?.label); q.replaceChildren(now); return; }
+  if (t === 'sounds') { q.replaceChildren(now); return; }
   q.replaceChildren(now, opts.length > 1 ? seg(t, opts) : h('b', {}, 'Recent'), ...recent('tts'));
 }
 async function loadSounds() { const id = S.botId; try { const [s, b] = await Promise.all([api(`/bots/${id}/sounds`), api(`/bots/${id}/boards`)]); if (id !== S.botId) return; S.sounds = s; S.boards = b; if (S.tab === 'sounds') renderSide(); else renderQueue(); } catch {} }
@@ -1037,7 +1041,7 @@ function soundsPanel() {
   return [
     h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Sound type' }, [['mine', 'My soundboards'], ['dc', 'Discord sounds']].map(([v, l]) => h('button', { role: 'tab', 'aria-selected': String((v === 'mine') === cust), class: (v === 'mine') === cust ? 'on' : '', onclick: () => { ARR = null; SUB.snd = v; DSQ = ''; CHX = 0; renderSide(); } }, l))),
     h('div', { id: 'mvol', class: 'vols' }),
-    h('div', { id: 'queue', class: cust ? '' : 'hide' }),
+    h('div', { id: 'queue' }),
     !cust ? null : h('div', { class: 'row sndhead' }, h('b', { class: 'grow' }, 'Soundboard'), ctl ? h('button', { class: 'btn sm', 'aria-haspopup': 'menu', onclick: (e) => pop(e.currentTarget, [{ icon: 'upload', label: 'Upload a file', fn: () => file.click() }, { icon: 'search', label: 'Find online', fn: importWin }, can('tts') ? { icon: 'wave', label: 'Make from TTS', fn: () => setTab('tts') } : null]) }, ic('plus', 'sm'), 'Add sound') : null,
       ctl ? h('button', { class: 'btn sm danger', onclick: () => act('stop').catch(errT) }, ic('stop', 'sm'), 'Stop') : null, file),
     dsPanel(),

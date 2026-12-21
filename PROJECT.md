@@ -217,6 +217,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **2026-12-18**: README rewritten (scope, setup, configuration, limits); the live service now reads `.env`.
 - **2026-12-18**: going public: MIT license, Windows installer, `npm run cert`, full setup guide (GUIDE.md merged into it), CI on Ubuntu and Windows, Node 22.9+ (needed by `--env-file-if-exists`).
 - **2026-12-18**: legal pages moved into `legal/` and updated for self-hosting, Discord access lists, layouts and the Discord sound panel.
+- **2026-12-21**: network loss no longer looks like a lost token: login errors other than a 401 / close code 4004 retry with backoff (5 s to 5 min, `Bot.retry` in `server/bot.js`); gateway disconnects and invalidated sessions restart the client; the panel shows a "Can't reach Discord" banner while it retries. Soundboard player is always shown (idle when nothing plays) and the "N playing" list moved into a menu, so the layout does not jump. Flicker fixes: avatars and Discord sound emojis are no longer lazy-loaded (a lazy image in a rebuilt node painted blank for a frame); Discord sounds, Top and Recent keep the old list while refreshing on tab switch and WebSocket reconnect instead of showing skeletons; duplicate `dsounds` requests are skipped.
 
 ---
 

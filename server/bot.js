@@ -50,11 +50,12 @@ class Bot {
   }
 
   async start(content = true) {
-    this.stop(true); if (content) this.warn = null; this.setStatus('connecting');
+    const why = this.retries ? this.error : null; this.stop(true); if (content) this.warn = null; this.setStatus('connecting', why);
+    const gen = this._gen; // stop() bumps this, so a stale login or retry can tell it was cancelled
     const intents = [I.Guilds, I.GuildVoiceStates, I.GuildMessages]; if (content) intents.push(I.MessageContent);
     const c = this.client = new Client({ intents });
     c.on('clientReady', async () => {
-      this.setStatus('online');
+      this.retries = 0; this.setStatus('online');
       try { const app = await c.application.fetch(); this.owners = new Set(app.owner?.members ? [...app.owner.members.keys()] : [app.owner?.id]); } catch {}
       for (const g of c.guilds.cache.values()) g.commands.set([CMD]).catch(() => {});
       this.emitGuilds();
@@ -69,13 +70,28 @@ class Bot {
     c.on('interactionCreate', (i) => i.isMessageComponent() && i.customId.startsWith('vlsb:') && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.sounds' }, () => panel.onComponent(this, i)).catch((e) => this.log(`Soundboard panel: ${e.message}`)));
     c.on('interactionCreate', (i) => i.isChatInputCommand() && i.commandName === 'vl' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.' + i.options.getSubcommand(false) }, () => this.onCommand(i)).catch((e) => i[i.deferred || i.replied ? 'followUp' : 'reply']({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
     c.on('error', (e) => this.log(`Client error: ${e.message}`));
+    // Network drops: discord.js reconnects by itself; show it, and restart if it gives up.
+    c.on('shardReconnecting', () => this.status === 'online' && this.setStatus('connecting', 'Lost connection to Discord. Reconnecting…'));
+    c.on('shardResume', () => this.setStatus('online'));
+    c.on('shardReady', () => c.isReady() && this.setStatus('online'));
+    c.on('shardDisconnect', (ev) => gen === this._gen && (ev?.code === 4004 ? this.setStatus('error', 'Invalid bot token.') : this.retry(content, 'Disconnected from Discord')));
+    c.on('invalidated', () => gen === this._gen && this.retry(content, 'Discord session ended'));
     try { await c.login(this.token); }
     catch (e) {
+      if (gen !== this._gen) return; // stopped or restarted meanwhile
       if (content && /disallowed intents/i.test(e.message)) { this.warn = 'Message Content intent is off: chat text from others will be empty. Enable it in the Developer Portal.'; return this.start(false); }
-      this.setStatus('error', /token/i.test(e.message) ? 'Invalid bot token.' : e.message);
+      // Only a real auth failure means the token is bad. Anything else (no internet, DNS, Discord down) is retried; the token is kept.
+      if (e.code === 'TokenInvalid' || e.status === 401 || /authentication failed/i.test(e.message)) return this.setStatus('error', 'Invalid bot token.');
+      this.retry(content, `Can't reach Discord (${e.code || e.message})`);
     }
   }
+  retry(content, why) {
+    const wait = Math.min(300, 5 * 2 ** Math.min(this.retries || 0, 6)); this.retries = (this.retries || 0) + 1;
+    this.stop(true); this.setStatus('connecting', `${why}. Retrying in ${wait}s…`); this.log(`${why}, retrying in ${wait}s`);
+    const gen = this._gen; this._retry = setTimeout(() => gen === this._gen && this.start(content), wait * 1e3); this._retry.unref?.();
+  }
   stop(silent) {
+    clearTimeout(this._retry); this._retry = null; this._gen = (this._gen || 0) + 1;
     this.stopping = true;
     for (const s of this.sessions.values()) s.destroy();
     this.stopping = false;
