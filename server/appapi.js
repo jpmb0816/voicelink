@@ -30,7 +30,11 @@ const strip = ({ m, ...g }) => g;
 function routes(app, hub) {
   const r = express.Router(); r.use(express.json({ limit: '16kb' }), (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   const bot = (id) => { const b = hub.bots.get(Number(id)); if (!b || !getSecret(b.id)) throw fail('This bot does not allow app sign-in. Ask the VoiceLink admin.', 404); return b; };
-  const online = (b) => { if (b.status !== 'online' || !b.client?.isReady()) throw fail('The bot is offline right now. Try again in a minute.', 503, { code: 'offline' }); };
+  const standby = (b) => (b.standby ? b.info().standby.by || 'another device' : null); // same bot running on a linked device (1.2.0)
+  const online = (b) => {
+    if (b.status !== 'online' || !b.client?.isReady()) throw fail('The bot is offline right now. Try again in a minute.', 503, { code: 'offline' });
+    if (b.standby) throw fail(`${b.name} is in use on ${standby(b)} right now. Connect to the VoiceLink server there, or ask the admin to take it over here.`, 503, { code: 'standby' });
+  };
   const auth = (req, res, next) => {
     const t = (req.headers.authorization || '').replace(/^Bearer /, ''), s = t && q('SELECT rowid,* FROM app_sessions WHERE hash=? AND expires>?').get(sha(t), Date.now());
     if (!s) return res.status(401).json({ error: 'Sign in again.', code: 'signin' });
@@ -49,7 +53,7 @@ function routes(app, hub) {
   };
 
   // Bots that allow app sign-in (public: the sign-in screen lists them).
-  r.get('/bots', (req, res) => res.json([...hub.bots.values()].filter((b) => getSecret(b.id)).map((b) => ({ id: b.id, name: b.name, appId: b.client?.user?.id || getSetting(`app_id_${b.id}`), avatar: b.client?.user?.displayAvatarURL({ size: 64 }), online: b.status === 'online' }))));
+  r.get('/bots', (req, res) => res.json([...hub.bots.values()].filter((b) => getSecret(b.id)).map((b) => ({ id: b.id, name: b.name, appId: b.client?.user?.id || getSetting(`app_id_${b.id}`), avatar: b.client?.user?.displayAvatarURL({ size: 64 }), online: b.status === 'online', standby: standby(b) }))));
 
   r.post('/login', wrap(async (req, res) => {
     if (limited('applogin:' + (req.ip || ''), 20)) throw fail('Too many sign-ins. Wait a few minutes.', 429);
@@ -71,7 +75,7 @@ function routes(app, hub) {
 
   // Who I am and, per server the bot is in, what I may do. Servers I am not in are left out (but counted).
   r.get('/me', auth, wrap(async (req, res) => {
-    const b = req.bot, user = { id: req.s.user_id, name: req.s.name, avatar: req.s.avatar }, info = { id: b.id, name: b.name, online: b.status === 'online', avatar: b.client?.user?.displayAvatarURL({ size: 64 }), invite: invite(b.client?.user?.id) };
+    const b = req.bot, user = { id: req.s.user_id, name: req.s.name, avatar: req.s.avatar }, info = { id: b.id, name: b.name, online: b.status === 'online', standby: standby(b), avatar: b.client?.user?.displayAvatarURL({ size: 64 }), invite: invite(b.client?.user?.id) };
     if (b.status !== 'online' || !b.client?.isReady()) return res.json({ user, bot: info, guilds: [], botGuilds: 0 });
     const all = [...b.client.guilds.cache.values()], gs = await Promise.all(all.map((g) => guildState(b, g, req.s.user_id)));
     res.json({ user, bot: info, guilds: gs.filter((g) => g.member).map(strip), botGuilds: all.length });
@@ -106,7 +110,7 @@ function routes(app, hub) {
     if (!st.voice.bot) throw fail(`${req.bot.name} is not in a voice channel in ${g.name}.`, 409, { code: 'botvoice' });
     if (!st.voice.same) throw fail(`Join ${st.voice.bot.name} first: you must be in the same voice channel as the bot.`, 409, { code: 'samevoice' });
     const m = st.m, i = { guildId: g.id, member: m, user: { id: m.id, username: `${m.user.username} (desktop app)` } };
-    await panel.play(req.bot, i, new Set(st.can), key); res.json({ ok: true });
+    await panel.play(req.bot, i, new Set(st.can), key, { spam: true }); res.json({ ok: true });
   }));
   r.post('/stop', auth, wrap(async (req, res) => { const { g } = await inGuild(req, ['sounds', 'discord']); req.bot.sess(g.id).stopMine(req.s.user_id); res.json({ ok: true }); }));
   // Add a custom sound: needs "Add sounds" (or server manager / bot owner).

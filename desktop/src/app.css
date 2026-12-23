@@ -71,4 +71,4 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
 
 /* narrow window (down to 3 sound columns) */
 @media (max-width:700px){.voice .hint,.uname,.who .small{display:none}.acct .btn{padding:0 6px}.tabs [role=tab]{padding:10px 10px}header{gap:10px}}
-@media (max-width:560px){.bar input{max-width:none;flex:1 1 0}.bar>.btn{order:1}.chips{order:2;flex-basis:100%}.snd{height:78px}}
+@media (max-width:560px){.bar input{max-width:none;flex:1 1 0}.bar>.btn{order:1}.chips{order:2;flex-basis:100%}.snd{height:78px}}.menu button.acc{display:flex;align-items:center;gap:8px;max-width:340px}.saved{display:flex;flex-direction:column;gap:8px}

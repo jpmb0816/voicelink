@@ -31,7 +31,7 @@ async function loadMe() {
   if (r.code === 'signin' || r.status === 401) { S.cfg = await vl.config(); return loadBots(); }
   if (r.code === 'trust') { S.cert = r.cert; return render(); }
   if (!r.data) { S.err = r.error; S.me = S.me || null; return render(); }
-  S.me = r.data; S.err = null;
+  S.me = r.data; S.err = null; await vl.remember(S.me.user, S.me.bot.name); S.cfg = await vl.config();
   if (!S.me.guilds.find((g) => g.id === S.g)) S.g = S.me.guilds[0]?.id || null;
   if (S.g) { localStorage.g = S.g; S.st = S.me.guilds.find((g) => g.id === S.g); await loadSounds(); }
   render();
@@ -56,7 +56,7 @@ setInterval(async () => {
 async function play(key, name, el) {
   el?.classList.add('hit'); setTimeout(() => el?.classList.remove('hit'), 300);
   const r = await vl.play(S.g, key);
-  if (r.error) { toast(r.error, true); if (['samevoice', 'botvoice'].includes(r.code)) { const p = $('.voice'); p?.classList.add('shake'); setTimeout(() => p?.classList.remove('shake'), 500); } if (['noaccess', 'notmember'].includes(r.code)) loadMe(); }
+  if (r.error) { toast(r.error, true); if (['samevoice', 'botvoice'].includes(r.code)) { const p = $('.voice'); p?.classList.add('shake'); setTimeout(() => p?.classList.remove('shake'), 500); } if (['noaccess', 'notmember', 'standby'].includes(r.code)) loadMe(); }
 }
 let ctx, cur; async function preview(s) { // play on this PC only
   try { cur?.stop(); } catch {}
@@ -65,6 +65,11 @@ let ctx, cur; async function preview(s) { // play on this PC only
   ctx ||= new AudioContext(); const src = ctx.createBufferSource(); src.buffer = await ctx.decodeAudioData(buf.slice(0)); src.connect(ctx.destination); src.start(); cur = src;
 }
 const pickGuild = async (id) => { S.g = localStorage.g = id; S.st = S.me.guilds.find((g) => g.id === id); S.list = null; S.tag = null; S.board = 'all'; render(); await loadSounds(); render(); };
+// Saved accounts: one click (or Ctrl+Shift+A for the next one) switches, without signing in to Discord again.
+const others = () => (S.cfg?.accounts || []).filter((a) => a.key !== S.cfg.current);
+const acctLabel = (a) => `${a.name} · ${a.botName || 'bot'} @ ${a.server.replace(/^https?:\/\//, '')}`;
+async function switchTo(key) { const r = await vl.switchTo(key); if (r.error) { toast(r.error, true); S.cfg = await vl.config(); return render(); } S.me = null; S.st = null; S.list = null; S.tag = null; render('Switching account…'); await boot(); if (S.me) toast(`Now using ${S.me.user.name}`); }
+const addAccount = async () => { await vl.addAccount(); boot(); };
 const setTab = (t) => { S.tab = localStorage.tab = t; render(); };
 
 // ---------- screens ----------
@@ -86,18 +91,20 @@ function signInScreen() {
     S.err ? h('div', { class: 'note bad' }, S.err) : null,
     S.err ? reachHint() : null,
     !S.cert && !S.err && !S.bots.length ? h('p', { class: 'mut small' }, 'No bot on this server allows app sign-in yet. The VoiceLink admin turns it on in the bot settings.') : null,
-    S.bots.map((b) => h('div', { class: 'botrow' }, avatar(b.avatar, b.name), h('div', { class: 'grow' }, h('b', {}, b.name), h('div', { class: 'small ' + (b.online ? 'ok' : 'mut') }, b.online ? 'Online' : 'Offline')),
+    S.bots.map((b) => h('div', { class: 'botrow' }, avatar(b.avatar, b.name), h('div', { class: 'grow' }, h('b', {}, b.name), h('div', { class: 'small ' + (b.standby ? 'mut' : b.online ? 'ok' : 'mut') }, b.standby ? `In use on ${b.standby}` : b.online ? 'Online' : 'Offline')),
       h('button', { class: 'btn discord', onclick: async (e) => { e.target.disabled = true; const r = await vl.signIn(b.id, b.appId); e.target.disabled = false; if (r.error) toast(r.error, true); else if (r.user) { toast(`Signed in as ${r.user.name}`); boot(); } } }, 'Sign in with Discord'))),
+    others().length ? h('div', { class: 'saved' }, h('b', { class: 'small mut' }, 'Saved accounts'), others().map((a) => h('div', { class: 'botrow' }, avatar(a.avatar, a.name), h('div', { class: 'grow ell' }, h('b', {}, a.name), h('div', { class: 'small mut ell' }, `${a.botName || 'bot'} @ ${a.server.replace(/^https?:\/\//, '')}`)), btn('Use', () => switchTo(a.key), 'pri')))) : null,
     h('p', { class: 'mut small' }, 'You sign in with Discord so the bot knows who you are. VoiceLink only reads your Discord name and picture.'));
 }
 function header() {
   const gs = S.me.guilds, u = S.me.user;
   const menu = h('div', { class: 'menu hide' }, h('div', { class: 'small mut pad' }, `Signed in as ${u.name}`),
-    h('button', { onclick: async () => { await vl.switchAccount(); boot(); } }, 'Use another Discord account'),
+    others().map((a) => h('button', { class: 'row acc', title: 'Switch to this account', onclick: () => switchTo(a.key) }, avatar(a.avatar, a.name, 'av sm'), h('span', { class: 'ell' }, acctLabel(a)))),
+    h('button', { onclick: addAccount }, '+ Add another Discord account'),
     h('button', { onclick: async () => { await vl.clearCache(); await loadSounds(true); render(); toast('Cache cleared'); } }, 'Clear saved sounds'),
     h('button', { onclick: async () => { await vl.signOut(); boot(); } }, 'Sign out'));
   return h('header', {},
-    h('div', { class: 'row who' }, avatar(S.me.bot.avatar, S.me.bot.name), h('div', { class: 'ell' }, h('b', { class: 'ell' }, S.me.bot.name), h('div', { class: 'small ' + (S.me.bot.online ? 'ok' : 'bad') }, S.me.bot.online ? 'Online' : 'Offline'))),
+    h('div', { class: 'row who' }, avatar(S.me.bot.avatar, S.me.bot.name), h('div', { class: 'ell' }, h('b', { class: 'ell' }, S.me.bot.name), h('div', { class: 'small ' + (S.me.bot.standby ? 'mut' : S.me.bot.online ? 'ok' : 'bad') }, S.me.bot.standby ? 'Paused here' : S.me.bot.online ? 'Online' : 'Offline'))),
     gs.length > 1 ? h('select', { class: 'guild', 'aria-label': 'Server', onchange: (e) => pickGuild(e.target.value) }, gs.map((g) => h('option', { value: g.id, selected: g.id === S.g }, g.name))) : gs[0] ? h('div', { class: 'gname row', title: gs[0].name }, avatar(gs[0].icon, gs[0].name, 'av sm'), h('span', { class: 'ell' }, gs[0].name)) : null,
     h('div', { class: 'grow' }),
     h('div', { class: 'acct' }, h('button', { class: 'btn ghost', 'aria-label': 'Account', onclick: (e) => { e.stopPropagation(); menu.classList.toggle('hide'); } }, avatar(u.avatar, u.name), h('span', { class: 'uname ell' }, u.name)), menu));
@@ -114,17 +121,19 @@ function body() {
   const m = h('main', {});
   setTimeout(paintVoice);
   if (!S.me.bot.online) return m.append(guide('🔌', `${S.me.bot.name} is offline`, ['The bot is not connected to Discord right now.', 'Ask the VoiceLink admin to check the bot, then try again.'], [btn('Check again', loadMe, 'pri')])), m;
+  if (S.me.bot.standby) return m.append(guide('⏸️', `${S.me.bot.name} is in use on ${S.me.bot.standby}`, ['The same bot runs on another VoiceLink device, so it is paused on this server.', `Connect this app to the VoiceLink server on ${S.me.bot.standby}, or ask the admin to use "Take over here" on this one.`],
+    [btn('Check again', loadMe, 'pri'), others().length ? btn('Switch account', () => switchTo(others()[0].key)) : null])), m;
   if (!S.me.guilds.length) return m.append(guide('🧭', `You are not in a server with ${S.me.bot.name}`, [
     `${S.me.bot.name} is in ${S.me.botGuilds} server${S.me.botGuilds === 1 ? '' : 's'}, but your Discord account (${S.me.user.name}) is not in any of them.`,
     'Join the Discord server where the bot is, with this account. Or sign in with the Discord account you use there.',
     'Server admins: add the bot to your server with the invite link below.'],
-  [btn('Check again', loadMe, 'pri'), btn('Use another Discord account', async () => { await vl.switchAccount(); boot(); }), S.me.bot.invite ? btn('Copy invite link', () => { navigator.clipboard.writeText(S.me.bot.invite); toast('Invite link copied'); }) : null])), m;
+  [btn('Check again', loadMe, 'pri'), others().length ? btn('Switch account', () => switchTo(others()[0].key)) : btn('Use another Discord account', addAccount), S.me.bot.invite ? btn('Copy invite link', () => { navigator.clipboard.writeText(S.me.bot.invite); toast('Invite link copied'); }) : null])), m;
   if (!can('sounds') && !can('discord') && !can('upload')) return m.append(guide('🔒', 'You do not have soundboard access here', [
     `You are in ${S.st?.name}, but nobody gave you access to ${S.me.bot.name}'s soundboard yet.`,
     'Ask a server admin to give you access. In Discord they type:', h('code', {}, `/vl allow target:@${S.me.user.name} access:Custom sounds`),
     'Or in the VoiceLink web panel: Access tab → add you → Custom sounds / Discord sounds / Add sounds.',
     'Have another Discord account with access? Sign in with it instead.'],
-  [btn('Check again', loadMe, 'pri'), btn('Use another Discord account', async () => { await vl.switchAccount(); boot(); })])), m;
+  [btn('Check again', loadMe, 'pri'), others().length ? btn('Switch account', () => switchTo(others()[0].key)) : btn('Use another Discord account', addAccount)])), m;
   const tabs = [['board', 'Soundboard', can('sounds')], ['discord', 'Discord sounds', can('discord')], ['add', 'Add sound', can('upload')], ['help', 'Help', true]].filter((t) => t[2]);
   if (!tabs.find((t) => t[0] === S.tab)) S.tab = tabs[0][0];
   m.append(h('div', { class: 'voice' }));
@@ -186,10 +195,10 @@ function reachHint() {
 function helpTab() {
   const n = S.me.bot.name;
   return h('section', { class: 'help' }, h('div', { class: 'card' }, h('h2', {}, 'How it works'),
-    h('ol', {}, h('li', {}, `Join a voice channel in Discord where ${n} is (or bring it in with `, h('code', {}, '/vl join'), ').'), h('li', {}, 'Click a sound: everyone in the channel hears it.'), h('li', {}, 'Right-click or ▶ previews a sound on this PC only. ★ keeps it in Favorites.'), h('li', {}, 'Stop my sounds stops what you started.')),
+    h('ol', {}, h('li', {}, `Join a voice channel in Discord where ${n} is (or bring it in with `, h('code', {}, '/vl join'), ').'), h('li', {}, 'Click a sound: everyone in the channel hears it.'), h('li', {}, 'Right-click or ▶ previews a sound on this PC only. ★ keeps it in Favorites.'), h('li', {}, 'Stop my sounds stops what you started.'), h('li', {}, 'Click as fast as you like: when too many sounds play, your oldest one makes room.'), h('li', {}, 'Several Discord accounts? Add them in the menu at the top right, then switch with one click or Ctrl+Shift+A.')),
     h('h3', {}, 'Problems'),
     h('ul', {}, h('li', {}, h('b', {}, '"Join the same voice channel": '), 'you and the bot must be in the same voice channel.'), h('li', {}, h('b', {}, 'No access: '), 'a server admin gives it with ', h('code', {}, '/vl allow'), ' or in the VoiceLink web panel, Access tab.'), h('li', {}, h('b', {}, 'Server not listed: '), 'your Discord account is not in that server. Join it, or use another account (menu at the top right).'), h('li', {}, h('b', {}, 'Offline: '), 'saved sounds still show; playing needs the server.'), h('li', {}, h('b', {}, 'Away from the server\'s home: '), 'use the online link from the VoiceLink admin, or ', ext(TS_DL, 'Tailscale'), ' with the server shared to you. ', ext(FRIENDS, 'Guide'))),
     h('p', { class: 'mut small' }, `Server: ${S.cfg.server} · App ${S.cfg.version}`)));
 }
-document.addEventListener('keydown', (e) => { if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); $('.bar input')?.focus(); } if (e.key === 'Escape' && S.q) { S.q = ''; render(); } });
+document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a' && others().length) { e.preventDefault(); return switchTo(others()[0].key); } if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); $('.bar input')?.focus(); } if (e.key === 'Escape' && S.q) { S.q = ''; render(); } });
 boot();

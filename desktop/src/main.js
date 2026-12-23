@@ -7,12 +7,27 @@ const path = require('path'), fs = require('fs'), crypto = require('crypto'), tl
 const REDIRECT = 'http://127.0.0.1:43871/callback'; // registered in the Discord app; never really opened, caught below
 const DIR = app.getPath('userData'), CACHE = path.join(DIR, 'cache'), AUDIO = path.join(CACHE, 'audio');
 fs.mkdirSync(AUDIO, { recursive: true });
-const CFG = path.join(DIR, 'config.json'), TOKEN = path.join(DIR, 'token.bin');
-let cfg = { server: 'https://localhost:3051', bot: null, trusted: {} };
+const CFG = path.join(DIR, 'config.json'), TOKEN = path.join(DIR, 'token.bin'), VAULT = path.join(DIR, 'accounts.bin');
+let cfg = { server: 'https://localhost:3051', bot: null, trusted: {}, accounts: [], current: null };
 try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(CFG, 'utf8')) }; } catch {}
 const save = () => fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2));
 const getToken = () => { try { return safeStorage.decryptString(fs.readFileSync(TOKEN)); } catch { return null; } };
 const setToken = (t) => (t ? fs.writeFileSync(TOKEN, safeStorage.encryptString(t)) : fs.rmSync(TOKEN, { force: true }));
+// Saved accounts (fast switch): token.bin is the account in use; accounts.bin keeps every signed-in account's token
+// (encrypted with Windows), and cfg.accounts their name, picture, server and bot. Switching swaps tokens: no Discord sign-in.
+const vault = () => { try { return JSON.parse(safeStorage.decryptString(fs.readFileSync(VAULT))); } catch { return {}; } };
+const setVault = (v) => fs.writeFileSync(VAULT, safeStorage.encryptString(JSON.stringify(v)));
+const forget = (key) => { if (!key) return; const v = vault(); delete v[key]; setVault(v); cfg.accounts = cfg.accounts.filter((a) => a.key !== key); if (cfg.current === key) cfg.current = null; save(); };
+function remember(user, botName) { // called after /me works: keep this token under server + bot + Discord user
+  const t = getToken(); if (!t || !user?.id) return { ok: false };
+  const key = `${cfg.server}|${cfg.bot}|${user.id}`, v = vault(); v[key] = t; setVault(v);
+  const a = { key, server: cfg.server, bot: cfg.bot, botName, uid: user.id, name: user.name, avatar: user.avatar };
+  cfg.accounts = [a, ...cfg.accounts.filter((x) => x.key !== key)].slice(0, 20); cfg.current = key; save(); return { ok: true };
+}
+function switchTo(key) {
+  const a = cfg.accounts.find((x) => x.key === key), t = vault()[key]; if (!a || !t) { forget(key); return { error: 'That account is no longer saved. Sign in again.' }; }
+  cfg.server = a.server; cfg.bot = a.bot; cfg.current = key; save(); setToken(t); return { ok: true };
+}
 const host = () => { try { return new URL(cfg.server).host; } catch { return ''; } };
 
 // Self-signed server certificates: trusted once per server by SHA-256 fingerprint (the person confirms it in the app).
@@ -53,7 +68,7 @@ async function call(method, p, { body, form, headers = {}, raw } = {}) {
   }
   if (raw) return r;
   let data = null; if (r.status !== 304) try { data = JSON.parse(r.buf.toString('utf8')); } catch { data = {}; }
-  if (r.status === 401 && data?.code === 'signin') setToken(null);
+  if (r.status === 401 && data?.code === 'signin') { setToken(null); forget(cfg.current); }
   const ok = r.status >= 200 && r.status < 300;
   return { status: r.status, etag: r.headers.etag, ...(ok || r.status === 304 ? { data } : { error: data?.error || `Error ${r.status}`, code: data?.code }) };
 }
@@ -79,7 +94,8 @@ function signIn(botId, appId) {
 }
 
 // Sound list cache: shown at once, then checked with the server (ETag). Kept when the server can't be reached.
-const listFile = (g) => path.join(CACHE, `sounds-${cfg.bot}-${String(g).replace(/\D/g, '')}.json`);
+const site = () => `${host().replace(/\W/g, '_')}-${cfg.bot}`; // caches per server + bot (bot ids repeat across servers)
+const listFile = (g) => path.join(CACHE, `sounds-${site()}-${String(g).replace(/\D/g, '')}.json`);
 async function sounds(g, fresh) {
   let c = null; try { c = JSON.parse(fs.readFileSync(listFile(g), 'utf8')); } catch {}
   const r = await call('GET', `/sounds?g=${encodeURIComponent(g)}${fresh ? '&fresh=1' : ''}`, { headers: c?.etag && !fresh ? { 'If-None-Match': c.etag } : {} });
@@ -90,20 +106,22 @@ async function sounds(g, fresh) {
 }
 // Audio for preview: on disk by sound id + version, so each file is downloaded once.
 async function audio(g, sid, v) {
-  const f = path.join(AUDIO, `${cfg.bot}-${Number(sid)}-${String(v).replace(/\W/g, '')}.bin`);
+  const f = path.join(AUDIO, `${site()}-${Number(sid)}-${String(v).replace(/\W/g, '')}.bin`);
   if (fs.existsSync(f)) { const b = fs.readFileSync(f); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); }
   const r = await call('GET', `/file/${Number(sid)}?g=${encodeURIComponent(g)}`, { raw: true });
   if (r.status !== 200) return null; fs.writeFileSync(f, r.buf); return r.buf.buffer.slice(r.buf.byteOffset, r.buf.byteOffset + r.buf.length);
 }
 
 const handlers = {
-  config: () => ({ server: cfg.server, bot: cfg.bot, signedIn: !!getToken(), version: app.getVersion() }),
+  config: () => ({ server: cfg.server, bot: cfg.bot, signedIn: !!getToken(), version: app.getVersion(), current: cfg.current, accounts: cfg.accounts.map(({ key, server, botName, name, avatar }) => ({ key, server, botName, name, avatar })) }),
   setServer: (s) => { s = String(s || '').trim().replace(/\/+$/, ''); if (!/^https?:\/\/[^\s/]+$/.test(s)) return { error: 'Enter an address like https://192.168.1.10:3051' }; cfg.server = s; save(); return { ok: true }; },
   trust: (fp) => { const s = pending[host()]; if (!s || s.fp !== fp) return { error: 'The certificate changed. Try again.' }; cfg.trusted[host()] = fp; save(); return { ok: true }; },
   bots: () => call('GET', '/bots'),
   signIn: (botId, appId) => signIn(botId, appId),
-  switchAccount: async () => { await discord().clearStorageData(); await call('POST', '/logout'); setToken(null); return { ok: true }; },
-  signOut: async () => { await call('POST', '/logout'); setToken(null); return { ok: true }; },
+  addAccount: async () => { await discord().clearStorageData(); setToken(null); cfg.current = null; save(); return { ok: true }; }, // the current one stays saved
+  remember: (user, botName) => remember(user, botName),
+  switchTo: (key) => switchTo(key),
+  signOut: async () => { await call('POST', '/logout'); setToken(null); forget(cfg.current); return { ok: true }; },
   me: () => call('GET', '/me'),
   state: (g) => call('GET', `/state?g=${encodeURIComponent(g)}`),
   sounds: (g, fresh) => sounds(g, fresh),

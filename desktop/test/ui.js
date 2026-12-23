@@ -25,11 +25,13 @@ app.whenReady().then(async () => {
       await js('boot()');
       await check('signed in: header with the bot', `!!document.querySelector('header b')`);
       await check('not in a server with the bot: guide with three actions', `/not in a server/i.test(document.querySelector('.guide h2')?.textContent || '') && document.querySelectorAll('.guide .btn').length === 3`);
+      await check('signed-in account is saved for fast switching', `vl.config().then((c) => c.accounts.length === 1 && !!c.current)`);
       await js(`document.querySelector('.acct .btn').click()`);
       await check('account menu: switch account, clear cache, sign out', `document.querySelectorAll('.menu:not(.hide) button').length === 3`);
       await js(`[...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Sign out').click()`);
       await check('sign out returns to the sign-in screen', `!!document.querySelector('.botrow')`);
       log(!fs.existsSync(path.join(dir, 'token.bin')), 'sign out deletes the saved token');
+      await check('sign out removes the account from the saved list', `vl.config().then((c) => c.accounts.length === 0)`);
     }
     await js(`vl.setServer('https://127.0.0.1:1').then(() => boot())`);
     await check('server down: clear "Can\'t reach" message', `/Can't reach/.test(document.querySelector('.note.bad')?.textContent || '')`, 12000);

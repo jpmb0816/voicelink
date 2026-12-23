@@ -206,6 +206,7 @@ Run the same bot on **one device at a time**. If the same bot runs on two VoiceL
 **What VoiceLink does about it** (VoiceLink 1.2 or newer, on both devices):
 - **Without any setup**: Discord tells each server which session put the bot in voice. When a server sees the bot in voice from somewhere else, it steps back: it leaves its own voice connection quietly (without kicking the other one out), stops rejoining and stops answering `/vl` commands. The panel then says **"<Bot> is in use on another device"**, with **Take over here**. Taking over makes the other side step back in turn, so there is no loop. If the other device takes the bot straight back, the panel says so: that device probably runs an older VoiceLink or another program. Update it, or stop the bot there.
 - **With linked devices** (Admin → *This device, profiles and linked devices*), the panel also names the device (**"in use on Pi5"**). **Take over here** stops the bot on that device first and keeps it stopped there, also after a restart, until it is started there again. When both start the same bot, the one that started later steps back, even before anyone joins voice.
+- **In the Windows soundboard app**, a paused bot shows **"In use on <device>"**: connect the app to the VoiceLink server on that device (the app keeps each server and account in its saved accounts, so switching back is one click), or take the bot over here.
 
 **Device name and ID**: Admin shows this device's name (edit it, for example "Pi5" or "Gaming PC") and its ID. The Windows tray icon shows the name and the profile.
 

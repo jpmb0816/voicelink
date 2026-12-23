@@ -57,7 +57,7 @@ async function show(bot, i, can, view) {
   }
 }
 
-async function play(bot, i, can, key) {
+async function play(bot, i, can, key, { spam } = {}) { // spam: desktop app, rapid clicks allowed
   const s = bot.sess(i.guildId), disc = key[0] === 'd', id = key.slice(1);
   if (!can.has(disc ? 'discord' : 'sounds')) throw new Error('You no longer have access to these sounds.');
   const ready = () => {
@@ -66,7 +66,7 @@ async function play(bot, i, can, key) {
     if (s.selfMute) throw new Error('The bot is muted.');
   };
   ready();
-  const cd = (bot._panelCd ||= new Map()), now = Date.now(); if (now - (cd.get(i.user.id) || 0) < COOLDOWN) throw new Error('Slow down a little.'); cd.set(i.user.id, now);
+  const cd = (bot._panelCd ||= new Map()), now = Date.now(); if (now - (cd.get(i.user.id) || 0) < (spam ? 120 : COOLDOWN)) throw new Error('Slow down a little.'); cd.set(i.user.id, now);
   let file, name;
   if (disc) {
     const find = (l) => l.find((x) => String(x.id) === id), d = find(await discordList(bot, i.guildId)) || find(await discordList(bot, i.guildId, true)); if (!d) throw new Error('That sound no longer exists.');
@@ -75,7 +75,7 @@ async function play(bot, i, can, key) {
     const r = q('SELECT name,file FROM sounds WHERE id=? AND bot_id=?').get(Number(id), bot.id); if (!r) throw new Error('That sound no longer exists.');
     name = r.name; file = path.join(DATA, 'sounds', r.file);
   }
-  s.playOver({ file, label: name || 'Sound', uid: i.user.id }); bot.log(`${i.user.username} (Discord panel) played ${name}`);
+  s.playOver({ file, label: name || 'Sound', uid: i.user.id }, spam); bot.log(`${i.user.username} (Discord panel) played ${name}`);
 }
 
 const NO = 'You do not have access to the soundboard. Ask a server manager.';

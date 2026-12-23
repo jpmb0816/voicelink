@@ -161,7 +161,9 @@ class Session {
     this.playing = null; this.curClip = null; this.ttsBusy = false; this.queue.length = 0;
     this.queue.push(item); this.emitQueue(); this.drain();
   }
-  playOver(item) { // Discord panel: never cuts off anything that is playing
+  playOver(item, spam) { // Discord panel: never cuts off anything that is playing
+    const own = spam && (this.layers || []).find((l) => l.item.uid === item.uid); // desktop app spam: at the limit, the person's oldest sound makes room
+    if (own && (this.layers.length + (this.playing ? 1 : 0) >= this.lim('sounds'))) this.dropLayer(own);
     if ((this.layers?.length || 0) + (this.playing ? 1 : 0) >= this.lim('sounds')) throw new Error(`${this.lim('sounds')} sounds are already playing. Try again in a moment.`);
     if (this.playing && !this.curClip) throw new Error('Speech is about to start. Try again in a moment.');
     this.enqueue({ ...item, over: true });
