@@ -52,7 +52,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - Ideas not done: split `public/app.js` (about 1,600 lines); automated UI test kept in the repo.
 
 ### To do
-- [ ] Test `install.ps1` and a real call on Windows.
+- [ ] Test `install.ps1` and a real call on Windows. Prepared 2026-12-23 (not run on Windows): task runs `scripts/run.js` (supervisor: restart with backoff, `data/voicelink.log` rotated at 5 MB, IPC disconnect makes the server save and exit, checked on Linux by killing child and supervisor); `-Uninstall`; Store-alias Python check; `npm run demo` uses `--demo` (no `DEMO=1` shell syntax). Check on Windows: install from ZIP, task survives reboot, restore restarts, `Stop-ScheduledTask` saves the queue, ffmpeg/yt-dlp paths in `.env`, onnxruntime and davey load.
 - [ ] Add CI back (removed 2026-12-18: GitHub account billing lock blocks Actions).
 - [ ] Try the "Not checked yet" list above in a real call. Start with `/vl clip`: it covers capture, export and posting.
 - [ ] Give the bot **Attach Files** in channels where clips are posted.
@@ -165,6 +165,7 @@ Known behaviour
 | `public/app.js`, `app.css`, `index.html` | The whole interface |
 | `public/worklets.js`, `sw.js` | Audio worklets; service worker |
 | `install.sh`, `install.ps1`, `deploy/` | Installers (Linux, Windows) and systemd units |
+| `scripts/run.js` | Supervisor for the Windows task (`npm run service`): restart, log file, clean stop |
 | `scripts/cert.js` | Self-signed HTTPS certificate (`npm run cert`) |
 | `docs/SETUP.md` | Setup guide |
 

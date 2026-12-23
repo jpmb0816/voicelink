@@ -21,7 +21,7 @@ const boards = require('./boards');
 const clips = require('./clips');
 
 const PORT = Number(process.env.PORT) || 3051;
-const DEMO = process.env.DEMO === '1';
+const DEMO = process.env.DEMO === '1' || process.argv.includes('--demo');
 const hub = new Hub();
 const app = express();
 app.disable('x-powered-by');
@@ -387,4 +387,5 @@ for (const h of (process.env.HOST || '').split(',').map((x) => x.trim()).filter(
 }
 const bye = () => { for (const b of hub.bots.values()) { for (const s of b.sessions?.values() || []) { try { clips.suspend(s); } catch {} try { s.saveNow(); } catch {} } b.stop(true); } process.exit(0); };
 process.on('SIGINT', bye); process.on('SIGTERM', bye);
+if (process.send) process.on('disconnect', bye); // run by scripts/run.js: its stop (or a killed task on Windows) closes the channel
 process.on('unhandledRejection', (e) => console.error('Unhandled rejection:', e?.stack || e)); // log, do not crash every bot

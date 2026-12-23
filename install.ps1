@@ -1,7 +1,7 @@
 # VoiceLink installer for Windows 10/11. Run in PowerShell as administrator, from the voicelink folder:
-#   powershell -ExecutionPolicy Bypass -File .\install.ps1            (add -Captions for speech-to-text)
-# Re-run any time to update or repair.
-param([switch]$Captions, [switch]$NoService, [int]$Port = 3051)
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1            (add -Captions for clip transcription)
+# Re-run any time to update or repair. -Uninstall removes the background task and firewall rule (keeps data\).
+param([Alias('Transcribe')][switch]$Captions, [switch]$NoService, [switch]$Uninstall, [int]$Port = 3051)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 function Say($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
@@ -11,6 +11,17 @@ function Winget($id) { winget install --id $id -e --silent --accept-package-agre
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { Write-Host 'Run PowerShell as administrator (right-click > Run as administrator), then run this again.' -ForegroundColor Red; exit 1 }
+function Stop-VoiceLink { Stop-ScheduledTask -TaskName VoiceLink -ErrorAction SilentlyContinue
+  # Also stop a copy left from an older install (it ran server\index.js directly). Stopping run.js makes the server save and exit.
+  $n = (Get-Command node -ErrorAction SilentlyContinue).Source
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -eq $n -and $_.CommandLine -match '(scripts|server)\\(run|index)\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Sleep 2 }
+if ($Uninstall) {
+  Stop-VoiceLink
+  Unregister-ScheduledTask -TaskName VoiceLink -Confirm:$false -ErrorAction SilentlyContinue
+  Get-NetFirewallRule -DisplayName 'VoiceLink' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  Say 'Removed the VoiceLink task and firewall rule. Your data\ folder, certs\ and .env are kept; delete the folder to remove everything.'; exit 0
+}
 if (-not (Has winget)) { Write-Host 'winget is missing. Install "App Installer" from the Microsoft Store, then run this again.' -ForegroundColor Red; exit 1 }
 
 Say 'Checking Node.js (needs 22.9+)'
@@ -26,7 +37,10 @@ if (Has yt-dlp) { yt-dlp -U -q 2>$null } else { Winget 'yt-dlp.yt-dlp' }
 
 if ($Captions) {
   Say 'Speech-to-text (Python + faster-whisper)'
-  if (-not (Has python)) { Winget 'Python.Python.3.12' }
+  # 'python' may be only the Microsoft Store shortcut, which does nothing: check that it really runs.
+  $py = { try { (& python -c "print('ok')" 2>$null) -eq 'ok' } catch { $false } }
+  if (-not (& $py)) { Winget 'Python.Python.3.12' }
+  if (-not (& $py)) { throw 'Python did not install. Install Python 3.12 from python.org (tick "Add to PATH"), then run this again.' }
   python -m pip install --upgrade --quiet faster-whisper
 }
 
@@ -52,17 +66,16 @@ if ($NoService) { Say 'Done. Start it with: npm start'; exit 0 }
 
 Say 'Background task (starts with Windows)'
 $node = (Get-Command node).Source
-$act = New-ScheduledTaskAction -Execute $node -Argument '--env-file-if-exists=.env server\index.js' -WorkingDirectory $PSScriptRoot
+# scripts\run.js restarts VoiceLink if it stops (also after a backup restore) and writes data\voicelink.log.
+$act = New-ScheduledTaskAction -Execute $node -Argument 'scripts\run.js' -WorkingDirectory $PSScriptRoot
 $trg = New-ScheduledTaskTrigger -AtStartup
 $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 $who = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
-Stop-ScheduledTask -TaskName VoiceLink -ErrorAction SilentlyContinue
-Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $node -and (Get-CimInstance Win32_Process -Filter "ProcessId=$($_.Id)").CommandLine -like '*server\index.js*' } | Stop-Process -Force
+Stop-VoiceLink
 Register-ScheduledTask -TaskName VoiceLink -Action $act -Trigger $trg -Settings $set -Principal $who -Force | Out-Null
 Start-ScheduledTask -TaskName VoiceLink
-Start-Sleep 4
 $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | Select-Object -First 1).IPAddress
-$up = Test-NetConnection 127.0.0.1 -Port $Port -InformationLevel Quiet -WarningAction SilentlyContinue
+$up = $false; for ($i = 0; $i -lt 15 -and -not $up; $i++) { Start-Sleep 2; $up = Test-NetConnection 127.0.0.1 -Port $Port -InformationLevel Quiet -WarningAction SilentlyContinue }
 if ($up) { Say "Done! Open https://localhost:$Port on this PC or https://${ip}:$Port on other devices" }
-else { Write-Host "VoiceLink did not start. Run 'npm start' in this folder to see the error." -ForegroundColor Red; exit 1 }
-Write-Host 'Manage: Start-ScheduledTask VoiceLink | Stop-ScheduledTask VoiceLink   Logs: stop the task, then run npm start'
+else { Write-Host "VoiceLink did not start. See data\voicelink.log, or stop the task and run 'npm start' here to see the error." -ForegroundColor Red; exit 1 }
+Write-Host 'Manage: Start-ScheduledTask VoiceLink | Stop-ScheduledTask VoiceLink   Logs: Get-Content data\voicelink.log -Wait -Tail 50'

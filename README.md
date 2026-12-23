@@ -26,6 +26,8 @@ git clone https://github.com/jpmb0816/voicelink.git && cd voicelink
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
+It installs everything with winget and adds a background task that starts with Windows, restarts VoiceLink if it stops, and logs to `data\voicelink.log`. Step-by-step: [docs/SETUP.md, 3b](docs/SETUP.md#3b-install-on-windows).
+
 Then open `https://<computer-ip>:3051`, accept the certificate warning, create the first account (it becomes admin), click **Add bot**, paste the token, and use **Bot settings → Open invite link** to add the bot to your server.
 
 By hand on either system: `npm install --omit=dev && npm run cert && npm start`. Settings go in `.env` ([list](docs/SETUP.md#7-configuration)).
@@ -107,6 +109,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 - Discord voice uses DAVE end-to-end encryption via `@snazzah/davey`; Discord changes to it may need a package update.
 
 ## Recent changes
+- **2026-12-23**: Windows: the background task now runs `scripts/run.js` (auto-restart, also after a backup restore; log file `data\voicelink.log`; saves state when stopped). `install.ps1 -Uninstall`; detects the fake Microsoft Store `python`. `npm run demo` works on Windows. More Windows troubleshooting in the setup guide.
 - **2026-12-23**: UI fix pass. The soundboard no longer jumps while sounds play, and the page no longer flickers on updates. Connection notices float over the page instead of pushing it down, and short blips are hidden. Multi-select in the Access tab and in Share with accounts. Instant sound replay (cache). Live captions removed (clip transcription stays). Fixed a server crash on Discord voice errors and lost music repeat mode after restart.
 - **2026-12-21**: bots survive internet drops. Before, a failed Discord login (no internet, DNS, Discord down) left the bot in an error state asking to "Fix token", even though the saved token was fine. Now only a real auth failure (401 / close code 4004) counts as a bad token; anything else retries with backoff (5 s up to 5 min) and shows "Can't reach Discord… Retrying". Gateway drops after login also reconnect on their own. The soundboard player no longer pops in on top of the sound grid when a sound plays, and avatars and sound lists no longer flicker on updates.
 - **2026-12-18**: Windows support (`install.ps1`), full [setup guide](docs/SETUP.md), `npm run cert` on any system, MIT license.

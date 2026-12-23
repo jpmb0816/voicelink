@@ -80,7 +80,7 @@ With this unit, install yt-dlp to `/usr/local/bin` (not `~/.local/bin`).
 ---
 
 ## 3b. Install on Windows
-For Windows 10 (21H2 or newer) and Windows 11. Needs **winget** (built in; if missing, install **App Installer** from the Microsoft Store).
+For Windows 10 (21H2 or newer) and Windows 11, on a normal x64 or ARM PC. Needs **winget** (built in; if missing, install **App Installer** from the Microsoft Store). Pick a folder without special permissions, such as `C:\VoiceLink` (not `C:\Program Files`), and keep it: the background task runs from there.
 
 1. Download VoiceLink: on GitHub click **Code → Download ZIP** and extract it (for example to `C:\VoiceLink`), or `git clone https://github.com/jpmb0816/voicelink.git`.
 2. Open the Start menu, type **PowerShell**, right-click it and choose **Run as administrator**.
@@ -89,9 +89,13 @@ For Windows 10 (21H2 or newer) and Windows 11. Needs **winget** (built in; if mi
    cd C:\VoiceLink
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   Add `-Captions` to also install Python and faster-whisper (clip transcription), `-Port 4000` for another port, or `-NoService` to skip the background task.
+   If Windows blocks the downloaded script, run `Unblock-File .\install.ps1` first.
 
-It installs Node.js LTS, ffmpeg and yt-dlp with winget, installs the npm packages, makes the HTTPS certificate and `.env`, opens the port in Windows Firewall for **Private** networks only, and creates a scheduled task **VoiceLink** that starts with Windows (even before you sign in) and restarts if it stops. It ends with the address to open.
+   Options: `-Captions` (or `-Transcribe`) also installs Python and faster-whisper for clip transcription; `-Port 4000` uses another port; `-NoService` skips the background task; `-Uninstall` removes the task and firewall rule (keeps your data).
+
+It installs Node.js LTS, ffmpeg and yt-dlp with winget, installs the npm packages, makes the HTTPS certificate and `.env`, opens the port in Windows Firewall for **Private** networks only, and creates a scheduled task **VoiceLink** that starts with Windows (even before you sign in). The task runs `scripts\run.js`, which restarts VoiceLink if it stops (a crash, or after a backup restore) and writes the log to `data\voicelink.log`. It ends with the address to open.
+
+The first time you open the page, the browser warns about the certificate (it is made on your PC, not by a public authority). Click **Advanced → Continue**. Do this once on each device.
 
 Make sure your home Wi-Fi is set to **Private** (Settings → Network & internet → your network → Network profile type), or other devices can't connect.
 
@@ -103,7 +107,7 @@ npm install --omit=dev
 npm run cert
 npm start
 ```
-Leave the window open while you use it.
+Leave the window open while you use it. To keep it running with auto-restart and a log file instead, use `npm run service`.
 
 ---
 
@@ -189,14 +193,17 @@ What's stored where:
 |---|---|
 | Start / stop | `Start-ScheduledTask VoiceLink` / `Stop-ScheduledTask VoiceLink` |
 | Status | `Get-ScheduledTask VoiceLink` (State: Running) |
-| See logs | stop the task, then run `npm start` in the folder and watch the window |
-| Remove | `Unregister-ScheduledTask VoiceLink` |
+| Restart | `Stop-ScheduledTask VoiceLink; Start-ScheduledTask VoiceLink` |
+| Live logs | `Get-Content C:\VoiceLink\data\voicelink.log -Wait -Tail 50` (older log: `voicelink.log.1`) |
+| Remove | `.\install.ps1 -Uninstall` (keeps `data\`), then delete the folder to remove everything |
+
+Stopping the task lets VoiceLink save the music queue and position first. After a crash it restarts within seconds (longer if it keeps crashing; see the log).
 
 Run only one copy at a time: if the service or task is running, `npm start` fails with "address already in use".
 
 **Update VoiceLink**: `git pull` (or download the new ZIP over the old folder, keeping `data/`, `certs/` and `.env`), then re-run `./install.sh` or `install.ps1`.
 **Update yt-dlp** (when music stops working): re-run the installer, or `~/.local/bin/yt-dlp -U` / `yt-dlp -U`, then restart.
-**After a restore** (Admin → Backup → Restore): the server restarts by itself on Linux. On Windows, start the task again.
+**After a restore** (Admin → Backup → Restore): the server restarts by itself (Linux service, or the Windows task). If you started it with `npm start`, start it again.
 
 ---
 
@@ -214,6 +221,10 @@ Run only one copy at a time: if the service or task is running, `npm start` fail
 | `/vl` commands missing | Wait about a minute, restart Discord. Make sure the bot was invited with the link from **Bot settings** |
 | YouTube search or play fails | Update yt-dlp, restart |
 | No sound at all | Check ffmpeg is installed (`ffmpeg -version`); on Windows set `FFMPEG=` in `.env` to its full path |
+| Windows: "running scripts is disabled" | Use the full command `powershell -ExecutionPolicy Bypass -File .\install.ps1`; if the file came from a ZIP, run `Unblock-File .\install.ps1` |
+| Windows: task shows Running but the page won't open | Read `data\voicelink.log`. Or stop the task and run `npm start` in the folder to see the error |
+| Windows: `ffmpeg` or `yt-dlp` not found after install | Close and reopen PowerShell, then re-run `install.ps1` (it saves their full paths in `.env`) |
+| Windows: transcription says Python is missing | `python` may be only the Microsoft Store shortcut. Re-run `install.ps1 -Captions`, or install Python from python.org and set `PYTHON=` in `.env` |
 | Transcription shows an error ("Cannot start Python" or a missing `faster_whisper`) | Install faster-whisper for the same Python VoiceLink uses, or set `PYTHON=` in `.env` to that Python |
 | Token leaked | Portal → Bot → **Reset Token** right away, then paste the new one in VoiceLink |
 | Forgot your password | There is no password reset. Sign in on a device that is still signed in and change it under **Account**. Tip: make a second admin account as a spare |
