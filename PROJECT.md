@@ -43,7 +43,8 @@ First real Windows 11 install (task, port 3051) and the desktop app, tested on a
 - [x] New Discord access permission **Add sounds** (`upload`): Access tab, `/vl allow`, `/vl deny`.
 - [x] Desktop app `desktop/` (Electron) + `server/appapi.js` (`/api/app/*`): Discord sign-in, checks for server membership, access and the same voice channel, with a guide for each failure. Tabs: Soundboard / Discord sounds / Add sound / Help. Cached sound lists (ETag) and preview audio. Pinned self-signed certificate. See [desktop/README.md](desktop/README.md).
 - [x] Web panel: Bot settings → **Desktop soundboard app** (client secret on or off, redirect URI shown).
-- [x] Installer built: `desktop\dist\VoiceLink Soundboard Setup 1.0.0.exe` (unsigned).
+- [x] Installers built into `dist\` (not in git): `VoiceLink Soundboard Setup 1.0.0.exe` (the app, with its uninstaller) and `VoiceLink-Setup-1.0.0.exe` (the server, below).
+- [x] **Server setup + uninstaller as .exe** (NSIS): `installer/voicelink.nsi`, built by `npm run build:installer` (`scripts/build-installer.js` stages the files git tracks, without `desktop/`). The setup copies the files and runs `install.ps1 -NoBrowser`, showing its output; the uninstaller asks keep / delete data and runs `uninstall.ps1`. `install.ps1` points the Apps entry and Start menu at `Uninstall VoiceLink.exe` when it exists. Tested silently: install, Apps entry, uninstall (data kept), all removed. Bug found and fixed: the 32-bit setup started 32-bit PowerShell, which wrote the Apps entry to WOW6432Node; it now uses `Sysnative`.
 - [x] Checked: app sign-in screen, certificate trust, "not in a server" guide, account menu, board, Discord sounds and add-sound screens (screenshots); API membership checks; the packaged exe starts.
 
 **Waiting on the user**
@@ -56,7 +57,7 @@ First real Windows 11 install (task, port 3051) and the desktop app, tested on a
 - Code-sign the app (SmartScreen warning); auto-update (electron-updater + GitHub releases).
 - Global hotkeys for sounds in the app; tray icon.
 - Push voice and sound list changes over a WebSocket instead of checking every 4 s.
-- Commit and push all of this (not committed yet: the user decides).
+- Attach both setups to a GitHub Release.
 
 ### Last work (2026-12-23): UI fix pass: done, confirmed good by the user
 - [x] Crash fix: an unhandled `error` on the voice connection (Discord HTTP 522) stopped the whole server on 2026-12-22. It is now logged (`conn.on('error')` in `server/bot.js`), and unhandled promise rejections are logged instead of crashing.
@@ -211,6 +212,7 @@ Known behaviour
 | `server/demo.js` | Fake servers for `npm run demo` |
 | `server/appapi.js` | API for the desktop app: Discord sign-in, access checks, sounds, play, upload |
 | `desktop/` | VoiceLink Soundboard Windows app (Electron), see its README |
+| `installer/`, `scripts/build-installer.js` | Server setup and uninstaller .exe (NSIS); `npm run build:installer` → `dist/` |
 | `public/app.js`, `app.css`, `index.html` | The whole interface |
 | `public/worklets.js`, `sw.js` | Audio worklets; service worker |
 | `install.sh`, `uninstall.sh` | Linux install/repair (systemd service, menu entry) and removal |
@@ -289,6 +291,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **2026-12-21**: network loss no longer looks like a lost token: login errors other than a 401 / close code 4004 retry with backoff (5 s to 5 min, `Bot.retry` in `server/bot.js`); gateway disconnects and invalidated sessions restart the client; the panel shows a "Can't reach Discord" banner while it retries. Soundboard player is always shown (idle when nothing plays) and the "N playing" list moved into a menu, so the layout does not jump. Flicker fixes: avatars and Discord sound emojis are no longer lazy-loaded (a lazy image in a rebuilt node painted blank for a frame); Discord sounds, Top and Recent keep the old list while refreshing on tab switch and WebSocket reconnect instead of showing skeletons; duplicate `dsounds` requests are skipped.
 - **2026-12-23**: crash on Discord voice errors fixed; soundboard jump fixed (side pane scroll); less flicker (skip unchanged renders, player updated in place); live captions removed (stored captions deleted); Access tab gives and removes access for many people at once; repeat mode restored after restart; files revalidated on every load.
 - **2026-12-23**: first real Windows install (two installer bugs fixed); gateway close 4014 handled; **Add sounds** permission; desktop soundboard app (`desktop/`, `server/appapi.js`) with Discord sign-in, a guide for each failed check, and cached sounds.
+- **2026-12-23**: server setup and uninstaller as .exe (NSIS), next to the scripts; both installers build into `dist/`. Project moved to the main branch.
 
 ---
 

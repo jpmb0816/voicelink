@@ -88,6 +88,10 @@ With this unit, install yt-dlp to `/usr/local/bin` (not `~/.local/bin`).
 ## 3b. Install on Windows
 For Windows 10 (21H2 or newer) and Windows 11, on a normal x64 or ARM PC. Needs **winget** (built in; if missing, install **App Installer** from the Microsoft Store). Pick a folder without special permissions, such as `C:\VoiceLink` (not `C:\Program Files`), and keep it: the background task runs from there.
 
+**Easiest**: run **`VoiceLink-Setup-x.y.z.exe`** (GitHub Releases, or `npm run build:installer` makes `dist\VoiceLink-Setup-x.y.z.exe`). Click **Yes** for administrator rights, pick the folder, and the setup does steps 1 to 3 below for you, showing what it does. It adds **Uninstall VoiceLink.exe** (Start menu and Settings → Apps). Running the setup again repairs and keeps your data.
+
+Without the setup:
+
 1. Download VoiceLink: on GitHub click **Code → Download ZIP** and extract it (for example to `C:\VoiceLink`), or `git clone https://github.com/jpmb0816/voicelink.git`.
 2. Open the folder and **double-click `install.cmd`**. Click **Yes** when Windows asks for administrator rights. If Windows SmartScreen says it protected your PC, click **More info → Run anyway**.
 3. Wait until it says **Installed.** Your browser opens the panel by itself.
@@ -109,7 +113,7 @@ The first time you open the page, the browser warns about the certificate (it is
 
 Make sure your home Wi-Fi is set to **Private** (Settings → Network & internet → your network → Network profile type), or other devices can't connect.
 
-**Uninstall**: Start menu → VoiceLink → *Uninstall VoiceLink*, or **Settings → Apps**, or double-click `uninstall.cmd`. It removes the task, firewall rule, shortcuts and Apps entry, then asks whether to delete your data too (default: keep it, so installing again brings everything back). Node.js, ffmpeg and yt-dlp stay installed; remove them in Settings → Apps if you don't need them.
+**Uninstall**: Start menu → VoiceLink → *Uninstall VoiceLink*, or **Settings → Apps** (with the setup: `Uninstall VoiceLink.exe`), or double-click `uninstall.cmd`. It removes the task, firewall rule, shortcuts and Apps entry, then asks whether to delete your data too (default: keep it, so installing again brings everything back). Node.js, ffmpeg and yt-dlp stay installed; remove them in Settings → Apps if you don't need them.
 
 **By hand**: install [Node.js 22+](https://nodejs.org), then in a normal terminal:
 ```powershell

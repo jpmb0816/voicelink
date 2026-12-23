@@ -1,11 +1,11 @@
 # VoiceLink installer for Windows 10/11.
 # Easiest: double-click install.cmd. Or in PowerShell as administrator, from the voicelink folder:
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1
-# Options: -Port 4000  -Captions (or -Transcribe: clip transcription)  -OpenAtLogin (open the panel when you sign in)
+# Options: -Port 4000  -Captions (or -Transcribe: clip transcription)  -OpenAtLogin (open the panel when you sign in)  -NoBrowser (do not open the panel at the end)
 #          -NoService (no background task)  -Uninstall (same as uninstall.ps1)
 # Run it again when VoiceLink is already installed and it repairs: missing tools are installed, packages and
 # the background task are fixed, and your settings, port, certificate and data are kept.
-param([Alias('Transcribe')][switch]$Captions, [switch]$NoService, [switch]$OpenAtLogin, [switch]$Uninstall, [int]$Port = 3051)
+param([Alias('Transcribe')][switch]$Captions, [switch]$NoService, [switch]$OpenAtLogin, [switch]$Uninstall, [switch]$NoBrowser, [int]$Port = 3051)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 if ($Uninstall) { & "$PSScriptRoot\uninstall.ps1"; exit $LASTEXITCODE }
@@ -82,7 +82,10 @@ Copy-Item "$PSScriptRoot\VoiceLink.url" (Join-Path ([Environment]::GetFolderPath
 Link "$menu\VoiceLink logs.lnk" $ps "-NoExit -Command `"Get-Content '$PSScriptRoot\data\voicelink.log' -Wait -Tail 50`"" 'Live VoiceLink log'
 Link "$menu\Restart VoiceLink.lnk" "$PSScriptRoot\restart.cmd" '' 'Restart the VoiceLink server'
 Link "$menu\Repair VoiceLink.lnk" "$PSScriptRoot\install.cmd" '' 'Repair or update VoiceLink'
-Link "$menu\Uninstall VoiceLink.lnk" "$PSScriptRoot\uninstall.cmd" '' 'Remove VoiceLink from this PC'
+# Installed with the setup .exe: its uninstaller is used. From a ZIP or git copy: the script.
+$unexe = "$PSScriptRoot\Uninstall VoiceLink.exe"; $un = if (Test-Path $unexe) { $unexe } else { "$PSScriptRoot\uninstall.cmd" }
+$icon = if (Test-Path "$PSScriptRoot\installer\icon.ico") { "$PSScriptRoot\installer\icon.ico" } else { "$ps,0" }
+Link "$menu\Uninstall VoiceLink.lnk" $un '' 'Remove VoiceLink from this PC'
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'VoiceLink.url'
 if ($OpenAtLogin) { Copy-Item "$PSScriptRoot\VoiceLink.url" $startup -Force } elseif (-not $repair) { Remove-Item $startup -ErrorAction SilentlyContinue }
 
@@ -91,7 +94,7 @@ $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
 $key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VoiceLink'
 New-Item $key -Force | Out-Null
 $vals = @{ DisplayName = 'VoiceLink'; DisplayVersion = $ver; Publisher = 'VoiceLink (open source)'; InstallLocation = $PSScriptRoot; URLInfoAbout = 'https://github.com/jpmb0816/voicelink'
-  UninstallString = "`"$PSScriptRoot\uninstall.cmd`""; ModifyPath = "`"$PSScriptRoot\install.cmd`""; DisplayIcon = "$ps,0" }
+  UninstallString = "`"$un`""; ModifyPath = "`"$PSScriptRoot\install.cmd`""; DisplayIcon = $icon }
 foreach ($k in $vals.Keys) { Set-ItemProperty $key $k $vals[$k] }
 Set-ItemProperty $key NoRepair 1 -Type DWord
 
@@ -115,4 +118,4 @@ $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notma
 if ($repair) { Say 'Repair complete.' } else { Say 'Installed.' }
 Write-Host "Open $url on this PC (Start menu or desktop: VoiceLink), or https://${ip}:$Port on other devices."
 Write-Host 'It starts with Windows by itself. Start menu > VoiceLink has: logs, restart, repair, uninstall.'
-Start-Process $url
+if (-not $NoBrowser) { Start-Process $url }

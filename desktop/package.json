@@ -18,7 +18,7 @@
   "build": {
     "appId": "app.voicelink.soundboard",
     "productName": "VoiceLink Soundboard",
-    "directories": { "output": "dist" },
+    "directories": { "output": "../dist" },
     "files": ["src/**/*", "package.json"],
     "win": { "target": "nsis", "icon": "src/icon.png", "signExecutable": false },
     "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "shortcutName": "VoiceLink Soundboard" }
