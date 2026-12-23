@@ -35,7 +35,7 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 - **Music** (Music tab): YouTube search (songs or playlists), YouTube / Spotify links (track, album, playlist; Spotify plays the YouTube match). Timeline, pause, ±10 s, previous/next, shuffle, repeat, volume, queue, private preview, "Listen privately" ↔ "Broadcast".
 - **Auto music turn-down**: music lowers while a real person talks (Silero VAD in `models/`, via `onnxruntime-node`) or a TTS/sound plays; live level graph and on/off switch. Settings: Bot settings → Voice detection.
 - **TTS** (TTS tab): Edge neural voices; recent list (remove one or clear all), saved phrases, "Add to soundboard".
-- **Soundboards** (Sounds tab): Most used, Recent (remove one or clear all; play counts stay), Custom (upload, MyInstants, Freesound, direct link), This server and Discord defaults (played by Discord's soundboard; locked sounds can play through the bot instead, with a toggle). Up to 8 sounds play at once (Bot settings: 2 to 24; more uses more CPU), each with its own stop button. Custom sounds have a player with timeline, pause, ±5 s, repeat, volume.
+- **Soundboards** (Sounds tab): Most used, Recent (remove one or clear all; play counts stay), Custom (upload, MyInstants, Freesound, direct link), This server and Discord defaults (played by Discord's soundboard; locked sounds can play through the bot instead, with a toggle). Up to 8 sounds play at once (Bot settings: 2 to 24; more uses more CPU), each with its own stop button. Custom sounds have a player with timeline, pause, ±5 s, repeat, volume. Sounds are cached for instant replay: decoded in the bot's memory (64 MB, dropped after 30 min unused) and in the browser; a changed sound is fetched fresh.
 - **Sorting and profiles**: sort soundboards, Discord sounds and saved phrases by name or age, or press **Arrange** and drag. Each profile keeps its own arrangement, per account and bot (Profile menu).
 - **Entrance sounds and hotkeys**: play a sound when someone joins (first 10 s, at most once a minute). In **Edit**, give a sound a one-key hotkey (works only while the page is focused and you are not typing; stored per browser).
 - **Copy sounds**: **Select** → **Copy to bot**. Needs the `sound` right on both bots; duplicates are skipped.
@@ -57,13 +57,13 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 ## Accounts, sharing and permissions
 - Admin: allow new accounts, require approval, approve, disable, delete or promote accounts.
 - Up to 10 bots per account. Bot names must be unique. Tokens are stored encrypted (AES-256-GCM).
-- Bot settings → **Share** as **Controller** (full control), **Listener** (listen and chat), or exact rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, record (never in a preset).
+- Bot settings → **Share** as **Controller** (full control), **Listener** (listen and chat), or exact rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, record (never in a preset). Type several usernames to share with many at once; tick shared accounts (or **Select all**) to edit or remove many.
 - One account controls a bot per server at a time. Others see "In use by NAME (DEVICE) in SERVER / ROOM"; the owner and admins can **Take over**.
 - Account → **Signed-in devices** (sign out one or all others) and **Two-factor login** (any authenticator app, 8 recovery codes). Admins can reset 2FA.
 
 ## Discord commands
 `/vl join|move|leave|mute|deafen|tts|stop|replay|music|skip|pause|clip|recordme|follow|allow|deny|perms|sounds|soundpanel`
-- Allowed for the Discord app owner, members with Manage Server, and people given access with `/vl allow` or in the panel's **Access** tab. Access is per person and per permission: *Commands*, *Custom sounds*, *Discord sounds*. It is stored in VoiceLink; Discord roles are not used. `recordme` is open to everyone.
+- Allowed for the Discord app owner, members with Manage Server, and people given access with `/vl allow` or in the panel's **Access** tab. Access is per person and per permission: *Commands*, *Custom sounds*, *Discord sounds*. It is stored in VoiceLink; Discord roles are not used. Tick several people to give access in one go; **Select** removes many entries at once. `recordme` is open to everyone.
 - **Soundboard inside Discord**: `/vl sounds` opens a private panel (only you see it) with all *Custom* or *Discord* sounds in one scroll, grouped and coloured by board. `/vl soundpanel` posts a button that opens it for anyone with access. Sound access does not give access to other commands. Users must be in the bot's voice channel; sounds from different people play together.
 - `/vl clip [seconds]` posts the last moments as MP3 (clip mode must be on; bot needs Attach Files).
 
@@ -107,6 +107,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 - Discord voice uses DAVE end-to-end encryption via `@snazzah/davey`; Discord changes to it may need a package update.
 
 ## Recent changes
+- **2026-12-23**: UI fix pass. The soundboard no longer jumps while sounds play, and the page no longer flickers on updates. Connection notices float over the page instead of pushing it down, and short blips are hidden. Multi-select in the Access tab and in Share with accounts. Instant sound replay (cache). Live captions removed (clip transcription stays). Fixed a server crash on Discord voice errors and lost music repeat mode after restart.
 - **2026-12-21**: bots survive internet drops. Before, a failed Discord login (no internet, DNS, Discord down) left the bot in an error state asking to "Fix token", even though the saved token was fine. Now only a real auth failure (401 / close code 4004) counts as a bad token; anything else retries with backoff (5 s up to 5 min) and shows "Can't reach Discord… Retrying". Gateway drops after login also reconnect on their own. The soundboard player no longer pops in on top of the sound grid when a sound plays, and avatars and sound lists no longer flicker on updates.
 - **2026-12-18**: Windows support (`install.ps1`), full [setup guide](docs/SETUP.md), `npm run cert` on any system, MIT license.
 - **2026-12-17**: Discord sound panel (`/vl sounds`, `/vl soundpanel`) with its own access types; new **Access** tab (per person, per permission, no Discord roles); unique bot names; sounds-at-once limit is a bot setting.

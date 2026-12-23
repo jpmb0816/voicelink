@@ -33,7 +33,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
 
 ## 2. Pending
-### Last work (2026-12-23): UI fix pass: done, not yet tried in a real call
+### Last work (2026-12-23): UI fix pass: done, confirmed good by the user
 - [x] Crash fix: an unhandled `error` on the voice connection (Discord HTTP 522) stopped the whole server on 2026-12-22. It is now logged (`conn.on('error')` in `server/bot.js`), and unhandled promise rejections are logged instead of crashing.
 - [x] Static files are revalidated on every load (were cached 1 h), and the service worker cache was bumped to `vl-v4`, so fixes reach browsers at once.
 - [x] Soundboard jump: the real cause was the side pane scrolling as a whole, so each re-render clamped the scroll position. Now only `#side` scrolls and the tabs stay fixed. The TTS / sound player and the volume rows are built once and updated in place, at a fixed height.
@@ -48,7 +48,6 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - [x] Checked headless with `npm run demo` (Chromium via playwright-core in a scratch folder): grid stays in place while 3 sounds stack up, no room re-render during play, Access grant / bulk remove works, all tabs open without errors.
 
 **Handoff / next**
-- Restart the service to load the server changes: `sudo systemctl restart voicelink`. Then hard-refresh the page once.
 - Try in a real call: play several sounds quickly, watch for jumps and flicker; leave it running to confirm no more crashes (`journalctl -u voicelink -f`).
 - Ideas not done: split `public/app.js` (about 1,600 lines); automated UI test kept in the repo.
 
