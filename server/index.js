@@ -38,6 +38,7 @@ app.use((req, res, next) => {
 });
 app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', maxAge: 0 } /* always revalidate (ETag), so a fix reaches every browser on the next load */));
 app.use('/api/v1', integ.v1(hub));
+require('./appapi').routes(app, hub); // desktop soundboard app (Bearer tokens)
 app.use('/api', express.json({ limit: '32kb' }), (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (req.method !== 'GET') { // CSRF: same-origin only
@@ -273,6 +274,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 *
   fileFilter: (req, f, cb) => cb(null, /^(audio\/|video\/(mp4|webm|ogg))/.test(f.mimetype)) });
 app.get('/api/bots/:id/sounds', need, botAccess('any'), (req, res) => res.json(boards.list(req.bot.id, req.acct.id)));
 boards.routes(app, { need, botAccess, wrap, hub });
+require('./appapi').adminRoutes(app, { need, botAccess, wrap });
 clips.routes(app, { need, botAccess, wrap, hub, limited: A.limited });
 app.post('/api/bots/:id/sounds', need, botAccess('sound'), upload.single('file'), wrap((req, res) => {
   if (!req.file) throw fail('Pick an audio file (max 3 MB).');

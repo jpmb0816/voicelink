@@ -13,7 +13,7 @@ function Say($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
 function Fail($m) { Write-Host "`n$m" -ForegroundColor Red; exit 1 }
 function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
 function Has($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
-function Winget($id) { winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null; Refresh-Path }
+function Install-Pkg($id) { winget.exe install --id $id -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null; Refresh-Path }
 function Get-EnvValue($k) { if (Test-Path .env) { $l = Get-Content .env | Where-Object { $_ -match "^$k=" } | Select-Object -Last 1; if ($l) { return $l.Substring($k.Length + 1).Trim() } } }
 function Set-EnvValue($k, $v) { $l = @(Get-Content .env | Where-Object { $_ -notmatch "^$k=" }); Set-Content .env ($l + "$k=$v") -Encoding ASCII }
 
@@ -30,22 +30,22 @@ if (-not (Has winget)) { Fail 'winget is missing. Install "App Installer" from t
 
 Say 'Node.js (needs 22.9+)'
 $ok = (Has node) -and ((node -e "const [a,b]=process.versions.node.split('.').map(Number);console.log(a>22||(a==22&&b>=9))") -eq 'true')
-if (-not $ok) { Winget 'OpenJS.NodeJS.LTS' }
+if (-not $ok) { Install-Pkg 'OpenJS.NodeJS.LTS' }
 if (-not (Has node)) { Fail 'Node.js did not install. Install Node.js 22 LTS from nodejs.org, then run this again.' }
 node -v
 
 Say 'ffmpeg'
-if (-not (Has ffmpeg)) { Winget 'Gyan.FFmpeg' }
+if (-not (Has ffmpeg)) { Install-Pkg 'Gyan.FFmpeg' }
 if (-not (Has ffmpeg)) { Fail 'ffmpeg did not install. Close this window, open a new one and run the installer again.' }
 
 Say 'yt-dlp (YouTube music)'
-if (Has yt-dlp) { yt-dlp -U -q 2>$null } else { Winget 'yt-dlp.yt-dlp' }
+if (Has yt-dlp) { try { yt-dlp -U -q 2>$null } catch {} } else { Install-Pkg 'yt-dlp.yt-dlp' }
 
 if ($Captions) {
   Say 'Clip transcription (Python + faster-whisper)'
   # 'python' may be only the Microsoft Store shortcut, which does nothing: check that it really runs.
   $py = { try { (& python -c "print('ok')" 2>$null) -eq 'ok' } catch { $false } }
-  if (-not (& $py)) { Winget 'Python.Python.3.12' }
+  if (-not (& $py)) { Install-Pkg 'Python.Python.3.12' }
   if (-not (& $py)) { Fail 'Python did not install. Install Python 3.12 from python.org (tick "Add to PATH"), then run this again.' }
   python -m pip install --upgrade --quiet faster-whisper
 }

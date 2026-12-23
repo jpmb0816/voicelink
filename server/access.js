@@ -2,7 +2,7 @@
 // Who may use a bot from Discord: per person, per permission, kept here only (no Discord roles).
 const { PermissionFlagsBits: P } = require('discord.js');
 const { db, q, getSetting, setSetting } = require('./db');
-const ACCESS = ['commands', 'sounds', 'discord'], LABEL = { commands: 'Commands', sounds: 'Custom sounds', discord: 'Discord sounds' };
+const ACCESS = ['commands', 'sounds', 'discord', 'upload'], LABEL = { commands: 'Commands', sounds: 'Custom sounds', discord: 'Discord sounds', upload: 'Add sounds' };
 db.exec('CREATE TABLE IF NOT EXISTS access_users(bot_id INTEGER REFERENCES bots(id) ON DELETE CASCADE, guild_id TEXT, user_id TEXT, access TEXT, PRIMARY KEY(bot_id, guild_id, user_id, access))');
 const put = (botId, gid, uid, a) => q('INSERT OR IGNORE INTO access_users(bot_id,guild_id,user_id,access) VALUES(?,?,?,?)').run(botId, gid, uid, a);
 if (!getSetting('access_v1')) { // once: people allowed before keep their access (cmd_perms is no longer used)

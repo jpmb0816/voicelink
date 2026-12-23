@@ -1370,6 +1370,7 @@ const ACC = { // permission -> icon, name, what it allows
   commands: ['list', 'Commands', 'All /vl commands: join, leave, TTS, music, stop and more.'],
   sounds: ['music', 'Custom sounds', 'Play your custom soundboards from the private panel in Discord.'],
   discord: ['lock', 'Discord sounds', 'Play Discord soundboard sounds, locked ones too.'],
+  upload: ['plus', 'Add sounds', 'Add custom sounds from the VoiceLink desktop app.'],
 };
 const VL_CMDS = [
   ['Voice', [['join [channel]', 'Join a voice channel'], ['move <channel>', 'Move the bot'], ['leave', 'Disconnect'], ['mute', 'Mute or unmute the bot'], ['deafen', 'Deafen or undeafen the bot'], ['follow [user]', 'Follow someone; empty = stop']]],
@@ -1498,6 +1499,13 @@ async function botSettings() {
   };
   const PERMS = 1024 + 2048 + 65536 + 1048576 + 32768 + 2097152 + 4194304 + 8388608 + 16777216 + 33554432 + 67108864;
   const invite = i.appId ? `https://discord.com/oauth2/authorize?client_id=${i.appId}&scope=bot%20applications.commands&permissions=${PERMS}` : null;
+  // Desktop soundboard app (desktop/): people sign in with Discord; needs this Discord app's client secret.
+  const appSec = h('div', { class: 'sec' }), appSecret = h('input', { type: 'password', placeholder: 'Client secret (Developer Portal > OAuth2)', autocomplete: 'off', 'aria-label': 'Client secret' });
+  const drawApp = (d) => appSec.replaceChildren(h('div', { class: 'row' }, h('b', { class: 'grow' }, 'Desktop soundboard app'), h('span', { class: 'badge ' + (d.on ? 'ok' : '') }, d.on ? 'On' : 'Off')),
+    h('p', { class: 'small mut' }, 'Lets people use the VoiceLink Soundboard Windows app: they sign in with Discord, and what they may do comes from the Access tab (Custom sounds, Discord sounds, Add sounds). In the Developer Portal > OAuth2, add this redirect: ', h('code', {}, d.redirect)),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, appSecret), h('button', { class: 'btn pri', onclick: () => api(`/bots/${id}/app`, { method: 'PUT', body: { secret: appSecret.value } }).then((r) => { appSecret.value = ''; drawApp({ ...d, ...r }); toast('Saved'); }).catch(errT) }, d.on ? 'Replace' : 'Turn on'),
+      d.on ? h('button', { class: 'btn danger', onclick: async () => { if (await confirmBox('Turn off app sign-in? Everyone signed in to the app is signed out.', 'Turn off')) api(`/bots/${id}/app`, { method: 'PUT', body: { secret: '' } }).then((r) => drawApp({ ...d, ...r })).catch(errT); } }, 'Turn off') : null));
+  api(`/bots/${id}/app`).then(drawApp).catch(() => appSec.remove());
   const close = modal('Bot settings', h('div', { class: 'col' },
     h('label', { class: 'f' }, 'Name', name), h('label', { class: 'f' }, 'Token', tok),
     h('div', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => api(`/bots/${id}`, { method: 'PATCH', body: { name: name.value, token: tok.value || undefined } }).then(() => { toast('Saved'); tok.value = ''; loadBots(); }).catch(errT) }, 'Save'),
@@ -1514,6 +1522,7 @@ async function botSettings() {
       h('label', { class: 'switch' }, h('span', {}, 'AI voice detection', h('div', { class: 'small mut' }, 'An AI speech detector decides when someone is really talking, so noise, typing and beeps are ignored. Light on CPU.')),
         h('input', { type: 'checkbox', checked: i.settings?.voiceFilter !== false, onchange: (e) => api(`/bots/${id}/settings`, { method: 'PUT', body: { voiceFilter: e.target.checked } }).then(() => toast('Saved')).catch(errT) }))),
     invite ? h('div', { class: 'sec' }, h('b', {}, 'Invite to a server'), h('div', { class: 'row' }, h('a', { class: 'btn', href: invite, target: '_blank', rel: 'noopener noreferrer' }, ic('link', 'sm'), 'Open invite link'), h('button', { class: 'btn', onclick: () => navigator.clipboard.writeText(invite).then(() => toast('Copied')) }, 'Copy'))) : null,
+    appSec,
     h('div', { class: 'sec' }, h('b', {}, 'Share with accounts'), h('p', { class: 'small mut' }, 'Pick a preset or choose exact permissions per account.'), selBar, shares, h('div', { class: 'row' }, h('div', { class: 'grow' }, su), h('button', { class: 'btn', onclick: () => { addName(); if (!names.size) return toast('Type at least one username', true); shareModal([...names]); } }, 'Share…')), chips),
     h('div', { class: 'sec' }, h('b', { class: 'bad' }, 'Danger zone'), h('button', { class: 'btn danger', onclick: async () => { if (await confirmBox(`Delete "${i.name}"? This removes its sounds and permissions.`, 'Delete bot')) { await api(`/bots/${id}`, { method: 'DELETE' }).catch(errT); close(); S.botId = null; renderMain(); } } }, ic('trash', 'sm'), 'Delete bot'))));
   loadShares();

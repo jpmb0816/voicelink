@@ -17,6 +17,7 @@ VoiceLink is self-hosted: all data below is stored only on the computer of the b
 - **Text-to-speech**: the text you send, including a list of recent items.
 - **Sounds and music**: uploaded sounds, entrance sounds chosen for a person, how often each sound is played, the music queue and recently played items.
 - **Discord access lists**: the Discord user IDs the bot's owner allows to use `/vl` commands or the soundboard panel in Discord, and which of these they may use.
+- **Desktop soundboard app sign-ins**: when you sign in to the VoiceLink Soundboard app with Discord, your Discord user ID, display name and avatar link, kept with a sign-in token (stored hashed) for 30 days or until you sign out. Only the `identify` scope is asked for; Discord's own token is revoked right after sign-in.
 - **Layout profiles**: how a panel user sorted or arranged sounds and saved phrases. Saved phrases in a layout are stored only as hashes.
 - **Text chat**: channel messages are shown in the web panel to people allowed to see them, and the panel can send messages. The bot does not keep its own copy of chat messages.
 - **Web panel accounts**: username, hashed password, two-factor settings, and signed-in devices with their IP address.
