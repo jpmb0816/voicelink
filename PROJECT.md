@@ -11,7 +11,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Area | State |
 |---|---|
 | Platforms | Linux / Raspberry Pi (main, in daily use on a Pi 5) and Windows 10/11 (not tested on real Windows yet) |
-| Automated tests | None in the repo. Checks were run with throwaway scripts, demo bots and fake audio |
+| Automated tests | `npm test` (`scripts/test.js` + `desktop/test/ui.js`): smoke tests against a running server: pages, CSRF, sign-in, bot, sounds round trip, backup, the app API rules (made-up Discord ID) and the desktop app UI in Electron. Needs `VL_USER`, `VL_PASS`, optional `VL_GUILD`. 23/23 passed on 2026-12-23. Voice (play in a call) is not covered |
 
 ### What has been checked
 | Feature | Checked with | Not checked yet |
@@ -58,6 +58,7 @@ First real Windows 11 install (task, port 3051) and the desktop app, tested on a
 - Global hotkeys for sounds in the app; tray icon.
 - Push voice and sound list changes over a WebSocket instead of checking every 4 s.
 - Attach both setups to a GitHub Release.
+- `npm test` does not yet cover: playing in a real call, uploading from the app as a member, the no-access guide (needs a member without access).
 
 ### Last work (2026-12-23): UI fix pass: done, confirmed good by the user
 - [x] Crash fix: an unhandled `error` on the voice connection (Discord HTTP 522) stopped the whole server on 2026-12-22. It is now logged (`conn.on('error')` in `server/bot.js`), and unhandled promise rejections are logged instead of crashing.

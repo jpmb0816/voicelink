@@ -8,7 +8,8 @@
     "demo": "node server/index.js --demo",
     "service": "node scripts/run.js",
     "cert": "node scripts/cert.js",
-    "build:installer": "node scripts/build-installer.js"
+    "build:installer": "node scripts/build-installer.js",
+    "test": "node scripts/test.js"
   },
   "license": "MIT",
   "dependencies": {
