@@ -24,7 +24,7 @@ git clone https://github.com/jpmb0816/voicelink.git && cd voicelink
 ```
 It adds a service that starts on boot and a **VoiceLink** app-menu entry. Add `--open-at-login` to open the panel when you sign in.
 
-**Windows**: download the ZIP, extract it (for example to `C:\VoiceLink`) and **double-click `install.cmd`**. It installs everything with winget, adds a background task that starts with Windows and restarts VoiceLink if it stops, desktop and Start menu shortcuts, and an entry in Settings → Apps. Run it again to repair; remove with **Uninstall VoiceLink** in the Start menu or Settings → Apps. Step-by-step: [docs/SETUP.md, 3b](docs/SETUP.md#3b-install-on-windows).
+**Windows**: run **`VoiceLink-Setup-x.y.z.exe`** from the GitHub Releases page (or build it: `npm run build:installer`). It asks for a folder (default `C:\VoiceLink`). Without the setup: download the ZIP, extract it and **double-click `install.cmd`**. It installs everything with winget, adds a background task that starts with Windows and restarts VoiceLink if it stops, desktop and Start menu shortcuts, and an entry in Settings → Apps. Run it again to repair; remove with **Uninstall VoiceLink** (an .exe when installed with the setup) in the Start menu or Settings → Apps. **Soundboard app** for Windows (sign in with Discord): `VoiceLink Soundboard Setup x.y.z.exe`, see [desktop/README.md](desktop/README.md). Step-by-step: [docs/SETUP.md, 3b](docs/SETUP.md#3b-install-on-windows).
 
 Then open `https://<computer-ip>:3051`, accept the certificate warning, create the first account (it becomes admin), click **Add bot**, paste the token, and use **Bot settings → Open invite link** to add the bot to your server.
 

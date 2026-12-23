@@ -102,4 +102,4 @@ async function onComponent(bot, i) {
     await play(bot, i, can, x);
   } catch (e) { await i.followUp({ content: e.message, flags: MessageFlags.Ephemeral }); }
 }
-module.exports = { open, post, onComponent, render };
+module.exports = { open, post, onComponent, render, play };

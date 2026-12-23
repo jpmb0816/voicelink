@@ -5,3 +5,5 @@ certs/
 *.whl
 *.log
 VoiceLink.url
+build/
+dist/

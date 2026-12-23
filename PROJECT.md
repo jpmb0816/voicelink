@@ -33,6 +33,32 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
 
 ## 2. Pending
+### Now (2026-12-23, evening): first real Windows install + desktop soundboard app
+First real Windows 11 install (task, port 3051) and the desktop app, tested on a real Discord bot.
+
+**Done**
+- [x] Installer bug: the `Winget` helper called itself forever (PowerShell names ignore case, so `winget` inside it was the function). Renamed to `Install-Pkg`, which calls `winget.exe`.
+- [x] Installer bug: `yt-dlp -U` stopped the install when yt-dlp (pip) wrote a warning to stderr (`$ErrorActionPreference = 'Stop'` on Windows PowerShell 5.1). Now in try/catch.
+- [x] Bot bug: discord.js reports a disallowed intent as gateway close **4014**, not as a login error, so the "retry without Message Content" fallback never ran and the bot retried forever. `shardDisconnect` 4014 now restarts without the intent and shows the warning.
+- [x] New Discord access permission **Add sounds** (`upload`): Access tab, `/vl allow`, `/vl deny`.
+- [x] Desktop app `desktop/` (Electron) + `server/appapi.js` (`/api/app/*`): Discord sign-in, checks for server membership, access and the same voice channel, with a guide for each failure. Tabs: Soundboard / Discord sounds / Add sound / Help. Cached sound lists (ETag) and preview audio. Pinned self-signed certificate. See [desktop/README.md](desktop/README.md).
+- [x] Web panel: Bot settings → **Desktop soundboard app** (client secret on or off, redirect URI shown).
+- [x] Installers built into `dist\` (not in git): `VoiceLink Soundboard Setup 1.0.0.exe` (the app, with its uninstaller) and `VoiceLink-Setup-1.0.0.exe` (the server, below).
+- [x] **Server setup + uninstaller as .exe** (NSIS): `installer/voicelink.nsi`, built by `npm run build:installer` (`scripts/build-installer.js` stages the files git tracks, without `desktop/`). The setup copies the files and runs `install.ps1 -NoBrowser`, showing its output; the uninstaller asks keep / delete data and runs `uninstall.ps1`. `install.ps1` points the Apps entry and Start menu at `Uninstall VoiceLink.exe` when it exists. Tested silently: install, Apps entry, uninstall (data kept), all removed. Bug found and fixed: the 32-bit setup started 32-bit PowerShell, which wrote the Apps entry to WOW6432Node; it now uses `Sysnative`.
+- [x] Checked: app sign-in screen, certificate trust, "not in a server" guide, account menu, board, Discord sounds and add-sound screens (screenshots); API membership checks; the packaged exe starts.
+
+**Waiting on the user**
+- [ ] Invite the bot to their own server (invite link in Bot settings). A watcher script joins **room 2** automatically and says "Voicelink 3 is ready". If it has stopped, use `/vl join` or the web panel.
+- [ ] Real Discord sign-in in the app (redirect `http://127.0.0.1:43871/callback` is already registered on the Discord app). Then try play, stop, add sound, and the no-access and wrong-voice-channel guides with a second account.
+- [ ] Turn on **Message Content Intent** in the Developer Portal (room chat text), optional.
+- [ ] Remaining Windows checks: reboot, phone on Wi-Fi, music restart, uninstall (n / y).
+
+**Plan / ideas**
+- Code-sign the app (SmartScreen warning); auto-update (electron-updater + GitHub releases).
+- Global hotkeys for sounds in the app; tray icon.
+- Push voice and sound list changes over a WebSocket instead of checking every 4 s.
+- Attach both setups to a GitHub Release.
+
 ### Last work (2026-12-23): UI fix pass: done, confirmed good by the user
 - [x] Crash fix: an unhandled `error` on the voice connection (Discord HTTP 522) stopped the whole server on 2026-12-22. It is now logged (`conn.on('error')` in `server/bot.js`), and unhandled promise rejections are logged instead of crashing.
 - [x] Static files are revalidated on every load (were cached 1 h), and the service worker cache was bumped to `vl-v4`, so fixes reach browsers at once.
@@ -57,15 +83,15 @@ Everything is pushed to `main`. Nothing here has run on Windows yet; report resu
 **Get it**: `git clone https://github.com/jpmb0816/voicelink.git C:\VoiceLink` (or `git pull` in an existing copy). A ZIP from GitHub also works: right-click it → Properties → **Unblock** before extracting. Do not use `C:\Program Files`.
 
 **Test list**
-- [ ] Fresh install: double-click `install.cmd` → UAC Yes → ends with "Installed." and the browser opens `https://localhost:3051`. Accept the certificate warning.
+- [x] (2026-12-23, after the two installer fixes) Fresh install: double-click `install.cmd` → UAC Yes → ends with "Installed." and the browser opens `https://localhost:3051`. Accept the certificate warning.
 - [ ] Create the first account (becomes admin), add a bot, join a voice room; listen, talk, play sounds (several at once), music (yt-dlp), TTS.
 - [ ] Shortcuts: desktop *VoiceLink*; Start menu → VoiceLink → *VoiceLink logs* shows the live log, *Restart VoiceLink* restarts it.
 - [ ] Settings → Apps → VoiceLink is listed; Modify runs the repair.
 - [ ] Reboot: the panel works again without signing in to Windows first (task runs at startup).
-- [ ] Crash recovery: Task Manager → end the child `node.exe` (the one running `server\index.js`) → back within seconds, noted in `data\voicelink.log`.
-- [ ] Repair: run `install.cmd` again → "already installed: repairing", same port, data kept.
+- [x] (back in 5 s) Crash recovery: Task Manager → end the child `node.exe` (the one running `server\index.js`) → back within seconds, noted in `data\voicelink.log`.
+- [x] Repair: run `install.cmd` again → "already installed: repairing", same port, data kept.
 - [ ] Clean stop: play music, *Restart VoiceLink* → queue and position come back.
-- [ ] Backup restore (Admin → Backup) → the server comes back by itself.
+- [x] Backup restore (Admin → Backup) → the server comes back by itself.
 - [ ] Other device on the same Wi-Fi (network profile **Private**) opens `https://<pc-ip>:3051`.
 - [ ] Options: `powershell -ExecutionPolicy Bypass -File .\install.ps1 -OpenAtLogin` (panel opens at sign-in), `-Captions` (clip transcription).
 - [ ] Uninstall: *Uninstall VoiceLink* → answer **n** to delete data → task, firewall rule, shortcuts and Apps entry gone, `data\` kept. Install again → everything back. Then uninstall with **y** → `data`, `certs`, `.env` gone.
@@ -184,6 +210,9 @@ Known behaviour
 | `server/integrations.js` | API keys, `/api/v1`, webhooks |
 | `server/auth.js`, `audit.js`, `backup.js`, `db.js` | Login and 2FA; log; backups; database, encryption, rights |
 | `server/demo.js` | Fake servers for `npm run demo` |
+| `server/appapi.js` | API for the desktop app: Discord sign-in, access checks, sounds, play, upload |
+| `desktop/` | VoiceLink Soundboard Windows app (Electron), see its README |
+| `installer/`, `scripts/build-installer.js` | Server setup and uninstaller .exe (NSIS); `npm run build:installer` → `dist/` |
 | `public/app.js`, `app.css`, `index.html` | The whole interface |
 | `public/worklets.js`, `sw.js` | Audio worklets; service worker |
 | `install.sh`, `uninstall.sh` | Linux install/repair (systemd service, menu entry) and removal |
@@ -210,6 +239,7 @@ Stored in `data/` (not in git): `voicelink.db`, `secret.key`, `sounds/`, `clips/
 In `clips`, `len = 0` means the recording is still running or waiting to resume; `tjob` holds an unfinished transcription.
 
 ## 8. API
+- Desktop app: `/api/app/` bots, login, logout, me, state, sounds (ETag), file/:sid, play, stop, sounds (POST upload). `Authorization: Bearer vla_...`, issued after Discord OAuth2. Owner side: `GET/PUT /api/bots/:id/app`.
 - Public: `POST /api/v1/bots/ID/actions` and `GET /api/v1/bots/ID/status` with `Authorization: Bearer vlk_...`. Actions: tts, sound, join, leave, mute, deafen, stop, chat.
 - Webhook events: member.join / leave, bot.join / leave, control.takeover, command, schedule.run. Signed with HMAC-SHA256.
 - Page (login cookie): `/api/bots/:id/` + sounds, boards, entrances, clips, schedules, shares, settings, audit, transcript, integrations; `/api/admin/`, `/api/music/`, `/api/tts/`, `/api/sfx/`, `/api/stt/model`.
@@ -260,6 +290,8 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **2026-12-18**: legal pages moved into `legal/` and updated for self-hosting, Discord access lists, layouts and the Discord sound panel.
 - **2026-12-21**: network loss no longer looks like a lost token: login errors other than a 401 / close code 4004 retry with backoff (5 s to 5 min, `Bot.retry` in `server/bot.js`); gateway disconnects and invalidated sessions restart the client; the panel shows a "Can't reach Discord" banner while it retries. Soundboard player is always shown (idle when nothing plays) and the "N playing" list moved into a menu, so the layout does not jump. Flicker fixes: avatars and Discord sound emojis are no longer lazy-loaded (a lazy image in a rebuilt node painted blank for a frame); Discord sounds, Top and Recent keep the old list while refreshing on tab switch and WebSocket reconnect instead of showing skeletons; duplicate `dsounds` requests are skipped.
 - **2026-12-23**: crash on Discord voice errors fixed; soundboard jump fixed (side pane scroll); less flicker (skip unchanged renders, player updated in place); live captions removed (stored captions deleted); Access tab gives and removes access for many people at once; repeat mode restored after restart; files revalidated on every load.
+- **2026-12-23**: first real Windows install (two installer bugs fixed); gateway close 4014 handled; **Add sounds** permission; desktop soundboard app (`desktop/`, `server/appapi.js`) with Discord sign-in, a guide for each failed check, and cached sounds.
+- **2026-12-23**: server setup and uninstaller as .exe (NSIS), next to the scripts; both installers build into `dist/`. Project moved to the main branch.
 
 ---
 

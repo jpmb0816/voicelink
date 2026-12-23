@@ -1,4 +1,5 @@
 'use strict';
+const NO_CONTENT = 'Message Content intent is off: chat text from others will be empty. Enable it in the Developer Portal.';
 const { Client, GatewayIntentBits: I, PermissionFlagsBits: P, ChannelType, SlashCommandBuilder, MessageFlags, ActionRowBuilder, StringSelectMenuBuilder } = require('discord.js');
 const V = require('@discordjs/voice');
 const { Session } = require('./session');
@@ -25,9 +26,9 @@ const CMD = new SlashCommandBuilder().setName('vl').setDescription('VoiceLink bo
   .addSubcommand((s) => s.setName('replay').setDescription('Replay a recent phrase or sound').addIntegerOption((o) => o.setName('n').setDescription('1 = most recent').setMinValue(1).setMaxValue(15)))
   .addSubcommand((s) => s.setName('follow').setDescription('Follow a user between channels (empty = stop)').addUserOption((o) => o.setName('user').setDescription('User')))
   .addSubcommand((s) => s.setName('allow').setDescription('Give a user access to /vl or the soundboard').addUserOption((o) => o.setName('target').setDescription('User').setRequired(true))
-    .addStringOption((o) => o.setName('access').setDescription('What to allow (default: commands)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' })))
+    .addStringOption((o) => o.setName('access').setDescription('What to allow (default: commands)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' }, { name: 'Add sounds (desktop app)', value: 'upload' })))
   .addSubcommand((s) => s.setName('deny').setDescription('Take access away from a user').addUserOption((o) => o.setName('target').setDescription('User').setRequired(true))
-    .addStringOption((o) => o.setName('access').setDescription('What to remove (default: everything)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' })))
+    .addStringOption((o) => o.setName('access').setDescription('What to remove (default: everything)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' }, { name: 'Add sounds (desktop app)', value: 'upload' })))
   .addSubcommand((s) => s.setName('perms').setDescription('List who can use /vl and the soundboard'))
   .addSubcommand((s) => s.setName('sounds').setDescription('Open your private soundboard'))
   .addSubcommand((s) => s.setName('soundpanel').setDescription('Post a button here that opens the soundboard'))
@@ -74,12 +75,12 @@ class Bot {
     c.on('shardReconnecting', () => this.status === 'online' && this.setStatus('connecting', 'Lost connection to Discord. Reconnecting…'));
     c.on('shardResume', () => this.setStatus('online'));
     c.on('shardReady', () => c.isReady() && this.setStatus('online'));
-    c.on('shardDisconnect', (ev) => gen === this._gen && (ev?.code === 4004 ? this.setStatus('error', 'Invalid bot token.') : this.retry(content, 'Disconnected from Discord')));
+    c.on('shardDisconnect', (ev) => gen === this._gen && (ev?.code === 4004 ? this.setStatus('error', 'Invalid bot token.') : ev?.code === 4014 && content ? (this.warn = NO_CONTENT, this.start(false)) : this.retry(content, 'Disconnected from Discord')));
     c.on('invalidated', () => gen === this._gen && this.retry(content, 'Discord session ended'));
     try { await c.login(this.token); }
     catch (e) {
       if (gen !== this._gen) return; // stopped or restarted meanwhile
-      if (content && /disallowed intents/i.test(e.message)) { this.warn = 'Message Content intent is off: chat text from others will be empty. Enable it in the Developer Portal.'; return this.start(false); }
+      if (content && /disallowed intents/i.test(e.message)) { this.warn = NO_CONTENT; return this.start(false); }
       // Only a real auth failure means the token is bad. Anything else (no internet, DNS, Discord down) is retried; the token is kept.
       if (e.code === 'TokenInvalid' || e.status === 401 || /authentication failed/i.test(e.message)) return this.setStatus('error', 'Invalid bot token.');
       this.retry(content, `Can't reach Discord (${e.code || e.message})`);

@@ -1,11 +1,11 @@
 # VoiceLink installer for Windows 10/11.
 # Easiest: double-click install.cmd. Or in PowerShell as administrator, from the voicelink folder:
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1
-# Options: -Port 4000  -Captions (or -Transcribe: clip transcription)  -OpenAtLogin (open the panel when you sign in)
+# Options: -Port 4000  -Captions (or -Transcribe: clip transcription)  -OpenAtLogin (open the panel when you sign in)  -NoBrowser (do not open the panel at the end)
 #          -NoService (no background task)  -Uninstall (same as uninstall.ps1)
 # Run it again when VoiceLink is already installed and it repairs: missing tools are installed, packages and
 # the background task are fixed, and your settings, port, certificate and data are kept.
-param([Alias('Transcribe')][switch]$Captions, [switch]$NoService, [switch]$OpenAtLogin, [switch]$Uninstall, [int]$Port = 3051)
+param([Alias('Transcribe')][switch]$Captions, [switch]$NoService, [switch]$OpenAtLogin, [switch]$Uninstall, [switch]$NoBrowser, [int]$Port = 3051)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 if ($Uninstall) { & "$PSScriptRoot\uninstall.ps1"; exit $LASTEXITCODE }
@@ -13,7 +13,7 @@ function Say($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
 function Fail($m) { Write-Host "`n$m" -ForegroundColor Red; exit 1 }
 function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
 function Has($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
-function Winget($id) { winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null; Refresh-Path }
+function Install-Pkg($id) { winget.exe install --id $id -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null; Refresh-Path }
 function Get-EnvValue($k) { if (Test-Path .env) { $l = Get-Content .env | Where-Object { $_ -match "^$k=" } | Select-Object -Last 1; if ($l) { return $l.Substring($k.Length + 1).Trim() } } }
 function Set-EnvValue($k, $v) { $l = @(Get-Content .env | Where-Object { $_ -notmatch "^$k=" }); Set-Content .env ($l + "$k=$v") -Encoding ASCII }
 
@@ -30,22 +30,22 @@ if (-not (Has winget)) { Fail 'winget is missing. Install "App Installer" from t
 
 Say 'Node.js (needs 22.9+)'
 $ok = (Has node) -and ((node -e "const [a,b]=process.versions.node.split('.').map(Number);console.log(a>22||(a==22&&b>=9))") -eq 'true')
-if (-not $ok) { Winget 'OpenJS.NodeJS.LTS' }
+if (-not $ok) { Install-Pkg 'OpenJS.NodeJS.LTS' }
 if (-not (Has node)) { Fail 'Node.js did not install. Install Node.js 22 LTS from nodejs.org, then run this again.' }
 node -v
 
 Say 'ffmpeg'
-if (-not (Has ffmpeg)) { Winget 'Gyan.FFmpeg' }
+if (-not (Has ffmpeg)) { Install-Pkg 'Gyan.FFmpeg' }
 if (-not (Has ffmpeg)) { Fail 'ffmpeg did not install. Close this window, open a new one and run the installer again.' }
 
 Say 'yt-dlp (YouTube music)'
-if (Has yt-dlp) { yt-dlp -U -q 2>$null } else { Winget 'yt-dlp.yt-dlp' }
+if (Has yt-dlp) { try { yt-dlp -U -q 2>$null } catch {} } else { Install-Pkg 'yt-dlp.yt-dlp' }
 
 if ($Captions) {
   Say 'Clip transcription (Python + faster-whisper)'
   # 'python' may be only the Microsoft Store shortcut, which does nothing: check that it really runs.
   $py = { try { (& python -c "print('ok')" 2>$null) -eq 'ok' } catch { $false } }
-  if (-not (& $py)) { Winget 'Python.Python.3.12' }
+  if (-not (& $py)) { Install-Pkg 'Python.Python.3.12' }
   if (-not (& $py)) { Fail 'Python did not install. Install Python 3.12 from python.org (tick "Add to PATH"), then run this again.' }
   python -m pip install --upgrade --quiet faster-whisper
 }
@@ -82,7 +82,10 @@ Copy-Item "$PSScriptRoot\VoiceLink.url" (Join-Path ([Environment]::GetFolderPath
 Link "$menu\VoiceLink logs.lnk" $ps "-NoExit -Command `"Get-Content '$PSScriptRoot\data\voicelink.log' -Wait -Tail 50`"" 'Live VoiceLink log'
 Link "$menu\Restart VoiceLink.lnk" "$PSScriptRoot\restart.cmd" '' 'Restart the VoiceLink server'
 Link "$menu\Repair VoiceLink.lnk" "$PSScriptRoot\install.cmd" '' 'Repair or update VoiceLink'
-Link "$menu\Uninstall VoiceLink.lnk" "$PSScriptRoot\uninstall.cmd" '' 'Remove VoiceLink from this PC'
+# Installed with the setup .exe: its uninstaller is used. From a ZIP or git copy: the script.
+$unexe = "$PSScriptRoot\Uninstall VoiceLink.exe"; $un = if (Test-Path $unexe) { $unexe } else { "$PSScriptRoot\uninstall.cmd" }
+$icon = if (Test-Path "$PSScriptRoot\installer\icon.ico") { "$PSScriptRoot\installer\icon.ico" } else { "$ps,0" }
+Link "$menu\Uninstall VoiceLink.lnk" $un '' 'Remove VoiceLink from this PC'
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'VoiceLink.url'
 if ($OpenAtLogin) { Copy-Item "$PSScriptRoot\VoiceLink.url" $startup -Force } elseif (-not $repair) { Remove-Item $startup -ErrorAction SilentlyContinue }
 
@@ -91,7 +94,7 @@ $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
 $key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VoiceLink'
 New-Item $key -Force | Out-Null
 $vals = @{ DisplayName = 'VoiceLink'; DisplayVersion = $ver; Publisher = 'VoiceLink (open source)'; InstallLocation = $PSScriptRoot; URLInfoAbout = 'https://github.com/jpmb0816/voicelink'
-  UninstallString = "`"$PSScriptRoot\uninstall.cmd`""; ModifyPath = "`"$PSScriptRoot\install.cmd`""; DisplayIcon = "$ps,0" }
+  UninstallString = "`"$un`""; ModifyPath = "`"$PSScriptRoot\install.cmd`""; DisplayIcon = $icon }
 foreach ($k in $vals.Keys) { Set-ItemProperty $key $k $vals[$k] }
 Set-ItemProperty $key NoRepair 1 -Type DWord
 
@@ -115,4 +118,4 @@ $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notma
 if ($repair) { Say 'Repair complete.' } else { Say 'Installed.' }
 Write-Host "Open $url on this PC (Start menu or desktop: VoiceLink), or https://${ip}:$Port on other devices."
 Write-Host 'It starts with Windows by itself. Start menu > VoiceLink has: logs, restart, repair, uninstall.'
-Start-Process $url
+if (-not $NoBrowser) { Start-Process $url }

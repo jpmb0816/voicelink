@@ -1,0 +1,26 @@
+{
+  "name": "voicelink-soundboard",
+  "productName": "VoiceLink Soundboard",
+  "version": "1.0.0",
+  "description": "VoiceLink soundboard for Windows: sign in with Discord, play and add sounds.",
+  "main": "src/main.js",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis",
+    "dir": "electron-builder --win dir"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "app.voicelink.soundboard",
+    "productName": "VoiceLink Soundboard",
+    "directories": { "output": "../dist" },
+    "files": ["src/**/*", "package.json"],
+    "win": { "target": "nsis", "icon": "src/icon.png", "signExecutable": false },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "shortcutName": "VoiceLink Soundboard" }
+  }
+}
