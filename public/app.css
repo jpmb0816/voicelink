@@ -256,3 +256,9 @@ button.who[aria-pressed=true]{background:rgba(123,108,255,.1)}
 .dsgrid{contain:layout}
 /* The side pane never scrolls itself: its tabs stay put and only #side scrolls, so the scroll position survives re-renders (this was the soundboard jump). */
 .pane.side{overflow:hidden}.pane.side>#side{overflow:auto;overscroll-behavior:contain}
+/* Connection notices float over the page (never push the layout down) */
+.main{position:relative}
+.connpill{position:absolute;top:68px;left:50%;transform:translateX(-50%);z-index:45;display:flex;align-items:center;gap:8px;max-width:min(560px,90%);padding:6px 14px;border-radius:99px;font-size:13px;background:rgba(40,30,34,.92);border:1px solid rgba(255,93,108,.45);color:#ffb3ba;box-shadow:0 6px 20px rgba(0,0,0,.4);pointer-events:none;animation:tin .2s}
+.connpill.bot{background:rgba(40,34,24,.92);border-color:rgba(245,184,74,.45);color:#f8d58f}
+#connban:not(.hide)~#botpill{top:106px}
+.li.on{border-color:var(--acc)}.li input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc);flex:none}

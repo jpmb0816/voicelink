@@ -43,12 +43,14 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - [x] Bugs: music repeat mode was not restored after a restart (code commented out by accident). A `dsound` play was counted before the rights check.
 - [x] Sound cache for instant play. Server (`server/mixer.js`): decoded sound files stay in memory (64 MB, dropped after 30 min unused). The key holds file size and mtime, so a changed file is decoded again. Measured on the Pi: first play 118 ms, replay 0 ms. Browser: file URLs carry `?v=` (part of the random file name), cached as immutable; a new file means a new URL. "Also play in my browser" keeps the last 60 decoded sounds in memory, warmed on hover. Discord CDN sounds still use an `<audio>` element (the page's CSP allows fetch only to its own server).
 - [x] Member menus redraw when rights or lock change, even if nothing visible changed.
+- [x] Share with accounts (bot settings): type several usernames (chips), set permissions once for all. Tick shared accounts (or Select all) to edit permissions or remove many at once. An unknown username is reported, and the rest are still saved.
+- [x] Connection notices float over the page and never move the layout: "Reconnecting…" (web panel link) shows only after 2 s down, so short blips are invisible. Discord reconnect messages ("Lost connection to Discord…") are a floating pill too. When the browser goes back online it reconnects at once instead of waiting out the backoff.
 - [x] Checked headless with `npm run demo` (Chromium via playwright-core in a scratch folder): grid stays in place while 3 sounds stack up, no room re-render during play, Access grant / bulk remove works, all tabs open without errors.
 
 **Handoff / next**
 - Restart the service to load the server changes: `sudo systemctl restart voicelink`. Then hard-refresh the page once.
 - Try in a real call: play several sounds quickly, watch for jumps and flicker; leave it running to confirm no more crashes (`journalctl -u voicelink -f`).
-- Ideas not done: the same multi-select for **Share with accounts** (bot settings); split `public/app.js` (about 1,600 lines); automated UI test kept in the repo.
+- Ideas not done: split `public/app.js` (about 1,600 lines); automated UI test kept in the repo.
 
 ### To do
 - [ ] Test `install.ps1` and a real call on Windows.

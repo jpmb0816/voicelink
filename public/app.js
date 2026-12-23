@@ -67,12 +67,14 @@ function req(t, data = {}) {
   });
 }
 const act = (a, d = {}) => req('act', { a, ...d });
-function setConn(on) { S.wsUp = on; const b = $('#connban'); if (b) b.classList.toggle('hide', on); }
+let connT = 0; // floating notice, shown only if the link stays down for 2 s, so short blips are invisible and nothing moves
+function setConn(on) { S.wsUp = on; const b = $('#connban'); if (on) { clearTimeout(connT); connT = 0; b?.classList.add('hide'); } else if (!connT) connT = setTimeout(() => { connT = 0; $('#connban')?.classList.toggle('hide', S.wsUp !== false); }, 2000); }
+addEventListener('online', () => { if (ws?.readyState === 3) { wsTry = 0; connect(); } }); // network is back: retry now instead of waiting out the backoff
 function onWs(m) {
   switch (m.t) {
     case 'hello': S.cid = m.cid; if (S.botId) view(S.botId, S.guildId, true); break;
     case 'res': { const p = pend.get(m.rid); if (p) { pend.delete(m.rid); m.ok ? p.res(m.data) : p.rej(new Error(m.err)); } break; }
-    case 'bot': S.info = m.info; renderHeader(); loadBots(); break;
+    case 'bot': S.info = m.info; renderHeader(); renderBanners(); loadBots(); break;
     case 'guilds': S.guilds = m.list; renderHeader(); loadBots(); break;
     case 'room': if (m.room?.guild.id === S.guildId) { S.room = m.room; onRoom(); } break;
     case 'presence': S.viewers = m.viewers; renderViewers(); break;
@@ -360,7 +362,7 @@ async function renderMain() {
   }
   main.replaceChildren(
     h('header', { class: 'hdr', id: 'hdr' }),
-    h('div', { class: 'banner err hide', id: 'connban' }, ic('power'), 'Connection lost. Reconnecting…'),
+    h('div', { class: 'connpill hide', id: 'connban', role: 'status' }, ic('power', 'sm'), 'Reconnecting…'), h('div', { class: 'connpill bot hide', id: 'botpill', role: 'status' }, ic('bot', 'sm'), h('span', { class: 'ell' })),
     h('div', { id: 'bans' }),
     h('nav', { class: 'tabs mtabs hide', id: 'mtabs', 'aria-label': 'Sections' }),
     h('div', { class: 'body', id: 'body', 'data-v': S.mv },
@@ -425,8 +427,9 @@ function renderBanners() {
   const b = $('#bans'); if (!b) return;
   const i = S.info || {}, r = S.room, out = [];
   if (i.status === 'error') out.push(h('div', { class: 'banner err' }, ic('power'), h('span', { class: 'grow' }, i.error || 'Bot error'), S.role === 'owner' ? h('button', { class: 'btn sm', onclick: botSettings }, 'Fix token') : null));
-  else if (i.status === 'connecting' && i.error) out.push(h('div', { class: 'banner' }, ic('power'), h('span', { class: 'grow' }, i.error)));
+
   else if (i.status === 'offline') out.push(h('div', { class: 'banner' }, ic('power'), h('span', { class: 'grow' }, 'Bot is offline.'), S.role === 'owner' ? h('button', { class: 'btn sm', onclick: () => power(true) }, 'Start') : null));
+  const bp = $('#botpill'); if (bp) { const t = i.status === 'connecting' && i.error ? i.error : ''; bp.classList.toggle('hide', !t); if (bp.lastChild.textContent !== t) bp.lastChild.textContent = t; }
   if (i.warn) out.push(h('div', { class: 'banner' }, ic('chat'), h('span', { class: 'grow' }, i.warn)));
   if (lockedByOther()) {
     const ch = r.channels.find((c) => c.id === r.channelId);
@@ -1464,17 +1467,34 @@ async function power(on) { try { await api(`/bots/${S.botId}/power`, { method: '
 async function botSettings() {
   const id = S.botId, i = S.info;
   const name = h('input', { type: 'text', value: i.name, maxlength: 40 }), tok = h('input', { type: 'password', placeholder: 'Paste a new token to replace', autocomplete: 'off' });
-  const shares = h('div', { class: 'list' }), su = h('input', { type: 'text', placeholder: 'Username', 'aria-label': 'Username' });
+  // Share with many accounts at once: type several usernames (chips), pick permissions once. Tick shared accounts to edit or remove many.
+  const shares = h('div', { class: 'list' }), names = new Set(), chips = h('div', { class: 'pchips' }), sel = new Set();
+  const su = h('input', { type: 'text', placeholder: 'Usernames: press Enter or comma after each', 'aria-label': 'Usernames', onkeydown: (e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addName(); } else if (e.key === 'Backspace' && !su.value && names.size) { names.delete([...names].pop()); drawChips(); } }, onblur: () => addName() });
+  const addName = () => { for (const n of su.value.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)) names.add(n.slice(0, 32)); su.value = ''; drawChips(); };
+  const drawChips = () => chips.replaceChildren(...[...names].map((n) => h('span', { class: 'chip' }, h('span', { class: 'ell' }, n), h('button', { class: 'btn icon sm ghost', 'aria-label': `Remove ${n}`, onclick: () => { names.delete(n); drawChips(); } }, ic('x', 'sm')))));
   let SH = { rights: [], presets: {}, list: [] };
-  const loadShares = () => api(`/bots/${id}/shares`).then((d) => { SH = d; shares.replaceChildren(...(d.list.length ? d.list.map((x) => h('div', { class: 'li' }, ic('user', 'sm'), h('div', { class: 'grow' }, h('div', {}, x.username), h('div', { class: 'small mut ell' }, x.perms.map((p) => RIGHT_L[p]).join(', '))), h('span', { class: 'badge' }, x.role),
-    h('button', { class: 'btn icon sm ghost', 'aria-label': `Edit ${x.username}`, onclick: () => shareModal(x.username, x.perms) }, ic('tune', 'sm')),
-    h('button', { class: 'btn icon sm ghost', 'aria-label': `Remove ${x.username}`, onclick: () => api(`/bots/${id}/shares/${x.id}`, { method: 'DELETE' }).then(loadShares).catch(errT) }, ic('trash', 'sm')))) : [h('p', { class: 'mut small' }, 'Not shared.')])); }).catch(errT);
-  const shareModal = (username, cur) => {
-    const sel = new Set(cur || SH.presets.controller), box = h('div', { class: 'col' });
-    const draw = () => box.replaceChildren(h('div', { class: 'seg' }, [['controller', 'Controller'], ['listener', 'Listener']].map(([k, l]) => h('button', { class: SH.presets[k].length === sel.size && SH.presets[k].every((x) => sel.has(x)) ? 'on' : '', onclick: () => { sel.clear(); SH.presets[k].forEach((x) => sel.add(x)); draw(); } }, l))),
-      h('div', { class: 'col' }, SH.rights.map((r) => h('label', { class: 'switch' }, h('span', {}, RIGHT_L[r], h('div', { class: 'small mut' }, RIGHT_D[r])), h('input', { type: 'checkbox', checked: sel.has(r), onchange: (e) => { e.target.checked ? sel.add(r) : sel.delete(r); draw(); } })))));
+  const selBar = h('div', { class: 'row selbar hide' });
+  const drawSel = () => { const n = sel.size; selBar.classList.toggle('hide', !n);
+    selBar.replaceChildren(h('span', { class: 'grow small mut' }, `${n} selected`), h('button', { class: 'btn sm', onclick: () => { const L = SH.list.filter((x) => sel.has(x.id)); shareModal(L.map((x) => x.username), L.length === 1 ? L[0].perms : null); } }, ic('tune', 'sm'), 'Edit permissions'),
+      h('button', { class: 'btn sm danger fill', onclick: async () => { const L = SH.list.filter((x) => sel.has(x.id)); if (!(await confirmBox(`Stop sharing with ${L.map((x) => x.username).join(', ')}?`, 'Remove'))) return;
+        const r = await Promise.allSettled(L.map((x) => api(`/bots/${id}/shares/${x.id}`, { method: 'DELETE' }))), bad = r.filter((x) => x.status === 'rejected'); sel.clear(); loadShares(); bad.length ? errT(bad[0].reason) : toast(`Removed ${L.length}`); } }, ic('trash', 'sm'), 'Remove')); };
+  const loadShares = () => api(`/bots/${id}/shares`).then((d) => { SH = d; for (const x of [...sel]) if (!d.list.some((y) => y.id === x)) sel.delete(x); drawSel();
+    shares.replaceChildren(...(d.list.length ? [d.list.length > 1 ? h('label', { class: 'row small mut' }, h('input', { type: 'checkbox', checked: d.list.every((x) => sel.has(x.id)), onchange: (e) => { d.list.forEach((x) => (e.target.checked ? sel.add(x.id) : sel.delete(x.id))); loadShares(); } }), 'Select all') : null,
+      ...d.list.map((x) => h('div', { class: 'li' + (sel.has(x.id) ? ' on' : '') }, h('input', { type: 'checkbox', checked: sel.has(x.id), 'aria-label': `Select ${x.username}`, onchange: (e) => { e.target.checked ? sel.add(x.id) : sel.delete(x.id); e.target.closest('.li').classList.toggle('on', e.target.checked); drawSel(); } }),
+        h('div', { class: 'grow' }, h('div', {}, x.username), h('div', { class: 'small mut ell' }, x.perms.map((p) => RIGHT_L[p]).filter(Boolean).join(', '))), h('span', { class: 'badge' }, x.role),
+        h('button', { class: 'btn icon sm ghost', 'aria-label': `Edit ${x.username}`, onclick: () => shareModal([x.username], x.perms) }, ic('tune', 'sm')),
+        h('button', { class: 'btn icon sm ghost', 'aria-label': `Remove ${x.username}`, onclick: () => api(`/bots/${id}/shares/${x.id}`, { method: 'DELETE' }).then(loadShares).catch(errT) }, ic('trash', 'sm'))))] : [h('p', { class: 'mut small' }, 'Not shared.')])); }).catch(errT);
+  const shareModal = (users, cur) => {
+    const pick = new Set(cur || SH.presets.controller), box = h('div', { class: 'col' });
+    const draw = () => box.replaceChildren(h('p', { class: 'small mut' }, users.length > 1 ? `Same permissions for ${users.length} accounts: ${users.join(', ')}` : ''), h('div', { class: 'seg' }, [['controller', 'Controller'], ['listener', 'Listener']].map(([k, l]) => h('button', { class: SH.presets[k].length === pick.size && SH.presets[k].every((x) => pick.has(x)) ? 'on' : '', onclick: () => { pick.clear(); SH.presets[k].forEach((x) => pick.add(x)); draw(); } }, l))),
+      h('div', { class: 'col' }, SH.rights.map((r) => h('label', { class: 'switch' }, h('span', {}, RIGHT_L[r], h('div', { class: 'small mut' }, RIGHT_D[r])), h('input', { type: 'checkbox', checked: pick.has(r), onchange: (e) => { e.target.checked ? pick.add(r) : pick.delete(r); draw(); } })))));
     draw();
-    const close = modal(`Permissions for ${username}`, box, [h('button', { class: 'btn', onclick: () => close() }, 'Cancel'), h('button', { class: 'btn pri', onclick: () => api(`/bots/${id}/shares`, { method: 'POST', body: { username, perms: [...sel] } }).then(() => { close(); su.value = ''; loadShares(); toast('Saved'); }).catch(errT) }, 'Save')]);
+    const save = h('button', { class: 'btn pri', onclick: async () => { save.disabled = true;
+      const r = await Promise.allSettled(users.map((username) => api(`/bots/${id}/shares`, { method: 'POST', body: { username, perms: [...pick] } }))), bad = users.filter((_, i) => r[i].status === 'rejected');
+      for (const u of users) if (!bad.includes(u)) names.delete(u); drawChips(); sel.clear(); loadShares();
+      if (bad.length) { save.disabled = false; errT(new Error(`${bad.join(', ')}: ${r.find((x) => x.status === 'rejected').reason.message}`)); if (bad.length < users.length) toast(`Saved ${users.length - bad.length}`); users = bad; draw(); return; }
+      close(); toast(users.length > 1 ? `Saved for ${users.length} accounts` : 'Saved'); } }, 'Save');
+    const close = modal(users.length > 1 ? `Permissions for ${users.length} accounts` : `Permissions for ${users[0]}`, box, [h('button', { class: 'btn', onclick: () => close() }, 'Cancel'), save]);
   };
   const PERMS = 1024 + 2048 + 65536 + 1048576 + 32768 + 2097152 + 4194304 + 8388608 + 16777216 + 33554432 + 67108864;
   const invite = i.appId ? `https://discord.com/oauth2/authorize?client_id=${i.appId}&scope=bot%20applications.commands&permissions=${PERMS}` : null;
@@ -1494,7 +1514,7 @@ async function botSettings() {
       h('label', { class: 'switch' }, h('span', {}, 'AI voice detection', h('div', { class: 'small mut' }, 'An AI speech detector decides when someone is really talking, so noise, typing and beeps are ignored. Light on CPU.')),
         h('input', { type: 'checkbox', checked: i.settings?.voiceFilter !== false, onchange: (e) => api(`/bots/${id}/settings`, { method: 'PUT', body: { voiceFilter: e.target.checked } }).then(() => toast('Saved')).catch(errT) }))),
     invite ? h('div', { class: 'sec' }, h('b', {}, 'Invite to a server'), h('div', { class: 'row' }, h('a', { class: 'btn', href: invite, target: '_blank', rel: 'noopener noreferrer' }, ic('link', 'sm'), 'Open invite link'), h('button', { class: 'btn', onclick: () => navigator.clipboard.writeText(invite).then(() => toast('Copied')) }, 'Copy'))) : null,
-    h('div', { class: 'sec' }, h('b', {}, 'Share with accounts'), h('p', { class: 'small mut' }, 'Pick a preset or choose exact permissions per account.'), shares, h('div', { class: 'row' }, su, h('button', { class: 'btn', onclick: () => { const u = su.value.trim(); if (!u) return toast('Type a username', true); shareModal(u); } }, 'Share…'))),
+    h('div', { class: 'sec' }, h('b', {}, 'Share with accounts'), h('p', { class: 'small mut' }, 'Pick a preset or choose exact permissions per account.'), selBar, shares, h('div', { class: 'row' }, h('div', { class: 'grow' }, su), h('button', { class: 'btn', onclick: () => { addName(); if (!names.size) return toast('Type at least one username', true); shareModal([...names]); } }, 'Share…')), chips),
     h('div', { class: 'sec' }, h('b', { class: 'bad' }, 'Danger zone'), h('button', { class: 'btn danger', onclick: async () => { if (await confirmBox(`Delete "${i.name}"? This removes its sounds and permissions.`, 'Delete bot')) { await api(`/bots/${id}`, { method: 'DELETE' }).catch(errT); close(); S.botId = null; renderMain(); } } }, ic('trash', 'sm'), 'Delete bot'))));
   loadShares();
 }
