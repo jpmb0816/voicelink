@@ -39,7 +39,7 @@ const uniqueName = (table, botId, v, cur) => {
 const list = (botId, accountId) => {
   const on = new Map(); for (const x of q('SELECT i.* FROM board_items i JOIN boards b ON b.id=i.board_id WHERE b.bot_id=?').all(botId)) on.set(x.sound_id, [...(on.get(x.sound_id) || []), x.board_id]);
   const fav = new Set(q('SELECT sound_id FROM sound_favs WHERE account_id=?').all(accountId).map((x) => x.sound_id));
-  return q('SELECT id,name,emoji,color FROM sounds WHERE bot_id=? ORDER BY name COLLATE NOCASE').all(botId).map((s) => ({ ...s, boards: on.get(s.id) || [], fav: fav.has(s.id) }));
+  return q('SELECT id,name,emoji,color,file FROM sounds WHERE bot_id=? ORDER BY name COLLATE NOCASE').all(botId).map(({ file, ...s }) => ({ ...s, v: file.slice(0, 12), boards: on.get(s.id) || [], fav: fav.has(s.id) }));
 };
 const boards = (botId) => q('SELECT id,name,emoji,color FROM boards WHERE bot_id=? ORDER BY pos,id').all(botId);
 const checkLimit = (botId) => { if (q('SELECT COUNT(*) n FROM sounds WHERE bot_id=?').get(botId).n >= MAX_SOUNDS) throw new Error(`Limit is ${MAX_SOUNDS} sounds.`); };

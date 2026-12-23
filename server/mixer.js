@@ -8,6 +8,16 @@ const fs = require('fs');
 const OpusScript = require('opusscript');
 const FRAME = 960; // samples per 20ms @48k mono
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
+// Decoded soundboard files, so a replay starts at once instead of waiting for ffmpeg. Temporary: kept in memory only,
+// dropped after 30 min unused or when over 64 MB (oldest first). The key holds size + mtime, so a changed file is decoded again.
+const SND = new Map(), SND_MAX = 64 * 1024 * 1024, SND_TTL = 30 * 60e3; let sndBytes = 0;
+function sndKey(file, meta) { if (meta.ss || meta.music || meta.tts) return null; try { const st = fs.statSync(file); return `${file}|${st.size}|${st.mtimeMs}|${meta.max || 120}`; } catch { return null; } }
+function sndPut(k, frames) {
+  const n = frames.length * FRAME * 2; if (n > SND_MAX / 4) return;
+  if (SND.has(k)) return; SND.set(k, { frames, n, t: Date.now() }); sndBytes += n;
+  for (const [key, e] of SND) { if (sndBytes <= SND_MAX && Date.now() - e.t < SND_TTL) break; SND.delete(key); sndBytes -= e.n; }
+}
+setInterval(() => { for (const [k, e] of SND) if (Date.now() - e.t > SND_TTL) { SND.delete(k); sndBytes -= e.n; } }, 5 * 60e3).unref();
 
 class Mixer {
   constructor(onNeedPlay) {
@@ -56,32 +66,35 @@ class Mixer {
   }
   // Decode any audio (stream or file path) via ffmpeg into frames; resolves when finished.
   playClip(input, meta = {}) {
+    const key = typeof input === 'string' ? sndKey(input, meta) : null, hit = key && SND.get(key);
+    if (hit) { SND.delete(key); hit.t = Date.now(); SND.set(key, hit); // most recently used goes last
+      const clip = { frames: hit.frames.slice(), done: true, played: 0, ...meta }; this.clips.push(clip); this.kick(); return Promise.resolve(clip); }
     return new Promise((resolve, reject) => {
       if (typeof input === 'string') input = fs.createReadStream(input); // always pipe: no file/network protocols for ffmpeg
       const args = ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'pipe', ...(meta.ss ? ['-ss', String(meta.ss)] : []), '-i', 'pipe:0', '-t', String(meta.max || 120), '-f', 's16le', '-ar', '48000', '-ac', '1', 'pipe:1'];
       const p = spawn(FFMPEG, args, { stdio: ['pipe', 'pipe', 'ignore'] });
-      const clip = { frames: [], done: false, proc: p, out: p.stdout, played: (meta.ss || 0) * 50, ...meta };
+      const clip = { frames: [], done: false, proc: p, out: p.stdout, played: (meta.ss || 0) * 50, ...meta }, all = key ? [] : null;
       let rest = Buffer.alloc(0);
       this.clips.push(clip);
       p.stdout.on('data', (d) => {
         rest = Buffer.concat([rest, d]);
         while (rest.length >= FRAME * 2) {
           const b = rest.subarray(0, FRAME * 2);
-          clip.frames.push(new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)));
+          const f = new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); clip.frames.push(f); all?.push(f);
           rest = rest.subarray(FRAME * 2);
         }
         if (clip.music && clip.frames.length > 500) p.stdout.pause(); // music: keep ~10 s buffered; short clips load fully so their length is known at once
         this.kick();
       });
       p.on('error', reject);
-      p.on('close', (code) => { clip.done = true; code === 0 || code === null ? resolve(clip) : reject(new Error('Audio decode failed')); });
+      p.on('close', (code) => { clip.done = true; if (code === 0 && all && !clip.killed) sndPut(key, all); code === 0 || code === null ? resolve(clip) : reject(new Error('Audio decode failed')); });
       input.on('error', () => p.kill()); p.stdin.on('error', () => {}); input.pipe(p.stdin);
     });
   }
-  stopClips(keepMusic) { for (const c of this.clips) if (!(keepMusic && c.music)) { c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter((c) => !c.done); }
-  stopClip(c) { c.proc?.kill(); c.frames.length = 0; c.done = true; this.clips = this.clips.filter((x) => x !== c); }
+  stopClips(keepMusic) { for (const c of this.clips) if (!(keepMusic && c.music)) { c.killed = true; c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter((c) => !c.done); }
+  stopClip(c) { c.killed = true; c.proc?.kill(); c.frames.length = 0; c.done = true; this.clips = this.clips.filter((x) => x !== c); }
   musicClip() { return this.clips.find((c) => c.music); }
-  stopMusic() { for (const c of this.clips) if (c.music) { c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter((c) => !c.done); }
+  stopMusic() { for (const c of this.clips) if (c.music) { c.killed = true; c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter((c) => !c.done); }
   destroy() { this.stopClips(); this.endStream(); this.enc.delete?.(); }
 }
 module.exports = { Mixer, FRAME, FFMPEG };

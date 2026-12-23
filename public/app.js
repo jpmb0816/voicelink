@@ -221,7 +221,7 @@ document.addEventListener('keydown', (e) => {
   if (e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.defaultPrevented || (typing(e) && !/^(checkbox|range)$/.test(e.target.type)) || !LS.get('hkon', true) || $('.modal') || (A.mode === 'ptt' && e.code === A.pttKey)) return;
   const x = HK_OK.test(e.code) && S.sounds?.find((s) => s.id === hkMap()[e.code]); if (!x || !can('sound')) return;
   e.preventDefault(); if (!S.room?.channelId) return toast('Join a voice channel first', true);
-  monitor(`/api/bots/${S.botId}/sounds/${x.id}/file`, x.name); act('sound', { id: x.id, multi: LS.get('multi', true) }).catch(errT);
+  monitor(sndUrl(x), x.name); act('sound', { id: x.id, multi: LS.get('multi', true) }).catch(errT);
 });
 function hkField(x) { // returns the button; .commit() stores the choice
   let code = hkOf(x.id) || null; const txt = () => (code ? hkName(code) : 'None');
@@ -491,7 +491,7 @@ function renderRoom() {
         (r.playing || r.queue.length) && (can('tts') || can('sound')) ? { icon: 'stop', label: 'Stop audio', fn: () => act('stop').catch(errT) } : null,
         r.lock ? { icon: 'lock', label: 'Release control', fn: () => act('release').catch(errT) } : null,
         can('move') ? '-' : null, can('move') ? { icon: 'hangup', label: 'Disconnect bot', danger: true, fn: disconnect } : null]) }, ic('more', 'sm'), 'More') : null),
-    h('div', { class: 'members' }, ch.members.map(memberCard))]);
+    h('div', { class: 'members', 'data-sig': JSON.stringify([S.role, S.rights, lockedByOther(), r.perms]) }, ch.members.map(memberCard))]); // menus depend on rights: redraw when they change
   paintSpeaking();
 }
 // Speaking rings change many times a second: toggled in place, never part of a re-render.
@@ -901,10 +901,26 @@ async function delSound(x) { if (await confirmBox(`Delete sound "${x.name}" from
 const favSound = (x) => api(`/bots/${S.botId}/sounds/${x.id}/fav`, { method: 'PUT', body: { on: !x.fav } }).then(loadSounds).catch(errT);
 let TOP = null, REC = null, MON = [], CHX = 0;
 // Optional: also play the sound in this browser at the same moment, so you hear it with no Discord delay.
-function monitor(url, name) { if (!LS.get('monitor', false)) return; const a = new Audio(url); a.sndName = name; a.volume = Math.min(1, (S.queue.vols?.master ?? 1) * (S.queue.vols?.sfx ?? 1)); MON.push(a); a.onended = () => { MON = MON.filter((x) => x !== a); }; a.play().catch(() => {}); }
-function monitorStop(name) { MON = MON.filter((a) => { if (name != null && a.sndName !== name) return true; a.pause(); return false; }); }
-function sndCard({ key, name, emo, title, off, locked, play, pv, del, badge, color, fav, onFav, edit, sel, hk, rm }) {
-  return h('div', { class: 'dscard' + (locked ? ' locked' : '') + (off ? ' off' : '') + (edit ? ' edit' : '') + (sel ? ' sel' : ''), title, style: color ? `--c:${color}` : null },
+// The URL changes when a sound's file is replaced (?v=), so an updated sound is never served from an old copy.
+const sndUrl = (x) => `/api/bots/${S.botId}/sounds/${x.id}/file${x.v ? '?v=' + x.v : ''}`;
+// Decoded sounds kept in memory for this page only (last 60 used), so "Also play in my browser" starts at once. Warmed on hover.
+const BUF = new Map();
+function sndBuf(url) {
+  let p = BUF.get(url); if (p) { BUF.delete(url); BUF.set(url, p); return p; }
+  p = audio.ensure().then(() => fetch(url, { credentials: 'same-origin' })).then((r) => { if (!r.ok) throw new Error('fetch'); return r.arrayBuffer(); }).then((b) => audio.ctx.decodeAudioData(b));
+  p.catch(() => BUF.delete(url)); BUF.set(url, p); while (BUF.size > 60) BUF.delete(BUF.keys().next().value); return p;
+}
+const own = (url) => url.startsWith('/'); // the page may only fetch its own server; Discord's CDN plays through an <audio> element
+const warm = (url) => { if (LS.get('monitor', false) && audio.ctx && own(url)) sndBuf(url).catch(() => {}); };
+function monitor(url, name) {
+  if (!LS.get('monitor', false)) return; const vol = Math.min(1, (S.queue.vols?.master ?? 1) * (S.queue.vols?.sfx ?? 1));
+  if (!own(url)) { const el = new Audio(url), m = { src: { stop: () => el.pause() }, name }; el.volume = vol; MON.push(m); el.onended = () => { MON = MON.filter((x) => x !== m); }; el.play().catch(() => {}); return; }
+  sndBuf(url).then((buf) => { const src = audio.ctx.createBufferSource(), g = audio.ctx.createGain(); g.gain.value = Math.min(1.5, (S.queue.vols?.master ?? 1) * (S.queue.vols?.sfx ?? 1));
+    src.buffer = buf; src.connect(g).connect(audio.ctx.destination); const m = { src, name }; MON.push(m); src.onended = () => { MON = MON.filter((x) => x !== m); }; src.start(); }).catch(() => {});
+}
+function monitorStop(name) { MON = MON.filter((m) => { if (name != null && m.name !== name) return true; try { m.src.stop(); } catch {} return false; }); }
+function sndCard({ key, name, emo, title, off, locked, play, pv, del, badge, color, fav, onFav, edit, sel, hk, rm, url }) {
+  return h('div', { class: 'dscard' + (locked ? ' locked' : '') + (off ? ' off' : '') + (edit ? ' edit' : '') + (sel ? ' sel' : ''), title, style: color ? `--c:${color}` : null, onpointerenter: url && !off ? () => warm(url) : null, onfocusin: url && !off ? () => warm(url) : null },
     h('button', { class: 'dsplay', disabled: off, 'aria-pressed': sel == null ? null : String(sel), 'aria-label': sel != null ? `Select ${name}` : edit ? `Edit ${name}` : `Play ${name} in Discord`, onclick: (e) => { const c = e.currentTarget.parentNode; c.classList.add('hit'); setTimeout(() => c.classList.remove('hit'), 400); play(); } }, emo, h('span', { class: 'dsname ell' }, name)),
     pv ? ib('head', `Preview ${name} (only you hear it)`, (e) => { e.currentTarget.dataset.name = name; pv(e.currentTarget); }, 'ghost dspv' + (PV?.id === key ? ' on' : '')) : null,
     del ? ib('trash', `Delete ${name}`, del, 'ghost dsdel') : onFav ? ib('star', fav ? `Remove ${name} from favorites` : `Add ${name} to favorites`, onFav, 'ghost dsdel dsfav' + (fav ? ' on' : '')) : null, locked ? h('span', { class: 'dslock' }, ic('lock', 'sm')) : null, rm ? ib('x', `Remove ${name} from recent`, rm, 'ghost dsdel dsrm') : null, badge || hk ? h('span', { class: 'dsbadge' }, [hk && hkName(hk), badge].filter(Boolean).join(' · ')) : null);
@@ -922,10 +938,10 @@ function dsPanel() {
   const custom = (y, badge) => { const x = S.sounds.find((z) => z.id === +y.id) || { ...y, boards: [] }, edit = SEDIT && ctl && mine, pick = SSEL && ctl && mine;
     if (pick) { const on = SSEL.has(x.id); return sndCard({ key: x.id, name: x.name, emo: cEmo(x), color: x.color, badge: on ? '✓' : badge, sel: on, title: `Select "${x.name}"`, play: () => { on ? SSEL.delete(x.id) : SSEL.add(x.id); selDraw(); }, pv: (b) => preview(x.id, b) }); }
     return sndCard({ key: x.id, name: x.name, emo: cEmo(x), color: x.color, badge, edit, fav: x.fav, off: !edit && (!ctl || !inV), title: edit ? `Edit "${x.name}"` : why(null) || `Play "${x.name}" in Discord`,
-      play: edit ? () => editSound(x) : () => { monitor(`/api/bots/${S.botId}/sounds/${x.id}/file`, x.name); act('sound', { id: x.id, multi: LS.get('multi', true) }).catch(errT); refresh(); }, pv: (b) => preview(x.id, b), hk: hkOf(x.id), rm: rmOf(x, badge),
+      play: edit ? () => editSound(x) : () => { monitor(sndUrl(x), x.name); act('sound', { id: x.id, multi: LS.get('multi', true) }).catch(errT); refresh(); }, pv: (b) => preview(x.id, b), hk: hkOf(x.id), rm: rmOf(x, badge), url: sndUrl(x),
       del: edit ? () => delSound(x) : null, onFav: () => favSound(x) }); };
   const viaBot = LS.get('dsbot', true);
-  const disc = (x, badge) => { const alt = !!(x.locked || DS?.blocked), off = !ctl || !inV || (alt && !viaBot); /* alt: Discord's soundboard can't play it, so the bot plays the file like a custom sound */ return sndCard({ key: 'ds:' + x.id, name: x.name, emo: dEmo(x), badge, rm: rmOf(x, badge), locked: alt, off, title: why(alt && !viaBot ? x.locked || DS.blocked : null) || `Play "${x.name}" in Discord${alt ? ' (through the bot, like a custom sound)' : ''}`,
+  const disc = (x, badge) => { const alt = !!(x.locked || DS?.blocked), off = !ctl || !inV || (alt && !viaBot); /* alt: Discord's soundboard can't play it, so the bot plays the file like a custom sound */ return sndCard({ key: 'ds:' + x.id, name: x.name, emo: dEmo(x), badge, rm: rmOf(x, badge), locked: alt, off, url: `https://cdn.discordapp.com/soundboard-sounds/${x.id}`, title: why(alt && !viaBot ? x.locked || DS.blocked : null) || `Play "${x.name}" in Discord${alt ? ' (through the bot, like a custom sound)' : ''}`,
     play: () => { monitor(`https://cdn.discordapp.com/soundboard-sounds/${x.id}`, x.name); act('dsound', { multi: LS.get('multi', true), id: x.id, src: x.src, name: x.name, emoji: x.emoji, emojiId: x.emojiId, native: !alt }).catch(errT); refresh(); }, pv: (b) => preview('ds:' + x.id, b, `https://cdn.discordapp.com/soundboard-sounds/${x.id}`) }); };
   if (!REC) api(`/bots/${S.botId}/topsounds?order=recent&g=${S.guildId}`).then((l) => { REC = l; if (S.tab === 'sounds') renderSide(); }).catch(() => { REC = []; });
   const cust = SUB.snd !== 'dc', kind = (x) => (x.kind === 'custom') === cust, used2 = [['top', 'Most used'], ['recent', 'Recent']];
@@ -987,7 +1003,7 @@ let PV = null;
 // Local preview: plays only in this browser, never in Discord.
 function preview(id, btn, url, yt) {
   if (PV) { PV.a.pause(); PV.b?.classList.remove('on'); const same = PV.id === id; PV = null; pvBar(); if (same) return; }
-  const a = new Audio(url || `/api/bots/${S.botId}/sounds/${id}/file`); PV = { a, id, b: btn, name: yt?.title || btn?.dataset.name || '', yt }; btn?.classList.add('on'); pvBar();
+  const a = new Audio(url || sndUrl(S.sounds.find((z) => z.id === id) || { id })); PV = { a, id, b: btn, name: yt?.title || btn?.dataset.name || '', yt }; btn?.classList.add('on'); pvBar();
   const end = () => { if (PV?.a === a) { btn?.classList.remove('on'); PV = null; pvBar(); } }; a.onended = end; a.onerror = () => { end(); toast('Cannot preview this', true); }; a.play().catch(end);
 }
 function pvBar() {

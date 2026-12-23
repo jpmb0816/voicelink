@@ -296,7 +296,7 @@ app.get('/api/bots/:id/topsounds', need, botAccess('any'), (req, res) => {
 app.get('/api/bots/:id/dsounds', need, botAccess('any'), wrap(async (req, res) => { const b = hub.bots.get(req.bot.id); if (!b || b.status !== 'online') throw fail('Bot is offline.'); res.json(await b.discordSounds(String(req.query.g || ''))); }));
 app.get('/api/bots/:id/sounds/:sid/file', need, botAccess('any'), (req, res) => {
   const r = q('SELECT file FROM sounds WHERE id=? AND bot_id=?').get(Number(req.params.sid), req.bot.id); if (!r) return res.status(404).end();
-  res.set('Cache-Control', 'private, max-age=3600').type('audio/mpeg').sendFile(path.join(DATA, 'sounds', r.file));
+  res.set('Cache-Control', req.query.v === r.file.slice(0, 12) ? 'private, max-age=604800, immutable' : 'private, no-cache').type('audio/mpeg') /* ?v= changes when the file is replaced */.sendFile(path.join(DATA, 'sounds', r.file));
 });
 app.delete('/api/bots/:id/sounds/:sid', need, botAccess('sound'), (req, res) => {
   const r = q('SELECT file FROM sounds WHERE id=? AND bot_id=?').get(Number(req.params.sid), req.bot.id);

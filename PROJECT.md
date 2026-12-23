@@ -41,6 +41,8 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - [x] Live captions removed everywhere (tab, `/api/v1` action, webhook event, schedule action, `captions` right, transcript export). Stored captions are deleted at startup. Clip transcription stays. Old schedules with the captions action fail with a clear message.
 - [x] Access tab: give access to many people at once (tick people, pick permissions). **Select** mode removes many entries at once (per box **All**, or **Select all**). The server takes `targets: [...]` in `permAdd` / `permDel` (at most 50), and one failure does not block the rest.
 - [x] Bugs: music repeat mode was not restored after a restart (code commented out by accident). A `dsound` play was counted before the rights check.
+- [x] Sound cache for instant play. Server (`server/mixer.js`): decoded sound files stay in memory (64 MB, dropped after 30 min unused). The key holds file size and mtime, so a changed file is decoded again. Measured on the Pi: first play 118 ms, replay 0 ms. Browser: file URLs carry `?v=` (part of the random file name), cached as immutable; a new file means a new URL. "Also play in my browser" keeps the last 60 decoded sounds in memory, warmed on hover. Discord CDN sounds still use an `<audio>` element (the page's CSP allows fetch only to its own server).
+- [x] Member menus redraw when rights or lock change, even if nothing visible changed.
 - [x] Checked headless with `npm run demo` (Chromium via playwright-core in a scratch folder): grid stays in place while 3 sounds stack up, no room re-render during play, Access grant / bulk remove works, all tabs open without errors.
 
 **Handoff / next**
