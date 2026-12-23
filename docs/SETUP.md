@@ -56,7 +56,13 @@ Run it **without** `sudo`; it asks for your password when needed. It:
 5. installs and starts a systemd service called `voicelink` that starts on boot and restarts if it crashes,
 6. if the UFW firewall is on, opens the port for home networks only (192.168.x.x and 10.x.x.x).
 
-It ends with `Done! Open https://<ip>:3051`. Re-run `./install.sh` any time to update or repair; it keeps your data.
+7. adds a **VoiceLink** entry to the desktop app menu (opens the panel in your browser).
+
+It ends with the address to open. **Run it again = repair**: if VoiceLink is already installed, `./install.sh` repairs and updates it and keeps your port, settings, certificate and data (also custom drop-ins in `/etc/systemd/system/voicelink.service.d/`).
+
+**Options**: `./install.sh --open-at-login` (open the panel when you sign in to the desktop), `--port 4000` (another port, kept on later repairs), `--no-service` (no background service; use `npm start`).
+
+**Uninstall**: `./uninstall.sh`. It stops and removes the service (and its drop-ins), the VoiceLink firewall rules and the menu entries, then asks whether to delete your data too (default: keep). Node.js, ffmpeg and yt-dlp stay installed. Add `--yes` to skip the questions (keeps data) or `--remove-data` to delete it.
 
 **By hand** (no service, stops when you close the terminal):
 ```bash
@@ -83,21 +89,27 @@ With this unit, install yt-dlp to `/usr/local/bin` (not `~/.local/bin`).
 For Windows 10 (21H2 or newer) and Windows 11, on a normal x64 or ARM PC. Needs **winget** (built in; if missing, install **App Installer** from the Microsoft Store). Pick a folder without special permissions, such as `C:\VoiceLink` (not `C:\Program Files`), and keep it: the background task runs from there.
 
 1. Download VoiceLink: on GitHub click **Code → Download ZIP** and extract it (for example to `C:\VoiceLink`), or `git clone https://github.com/jpmb0816/voicelink.git`.
-2. Open the Start menu, type **PowerShell**, right-click it and choose **Run as administrator**.
-3. Run:
-   ```powershell
-   cd C:\VoiceLink
-   powershell -ExecutionPolicy Bypass -File .\install.ps1
-   ```
-   If Windows blocks the downloaded script, run `Unblock-File .\install.ps1` first.
+2. Open the folder and **double-click `install.cmd`**. Click **Yes** when Windows asks for administrator rights. If Windows SmartScreen says it protected your PC, click **More info → Run anyway**.
+3. Wait until it says **Installed.** Your browser opens the panel by itself.
 
-   Options: `-Captions` (or `-Transcribe`) also installs Python and faster-whisper for clip transcription; `-Port 4000` uses another port; `-NoService` skips the background task; `-Uninstall` removes the task and firewall rule (keeps your data).
+**What it does**: installs Node.js LTS, ffmpeg and yt-dlp with winget, the npm packages, an HTTPS certificate and `.env`; opens the port in Windows Firewall for **Private** networks only; and adds:
+- a background task **VoiceLink** that starts with Windows (even before you sign in) and restarts VoiceLink if it stops (a crash, or after a backup restore). It runs `scripts\run.js`, which writes the log to `data\voicelink.log`;
+- **shortcuts**: *VoiceLink* on the desktop and in the Start menu (opens the panel), plus a Start menu folder **VoiceLink** with *VoiceLink logs*, *Restart VoiceLink*, *Repair VoiceLink* and *Uninstall VoiceLink*;
+- an entry in **Settings → Apps → Installed apps** (Modify = repair, Uninstall = remove).
 
-It installs Node.js LTS, ffmpeg and yt-dlp with winget, installs the npm packages, makes the HTTPS certificate and `.env`, opens the port in Windows Firewall for **Private** networks only, and creates a scheduled task **VoiceLink** that starts with Windows (even before you sign in). The task runs `scripts\run.js`, which restarts VoiceLink if it stops (a crash, or after a backup restore) and writes the log to `data\voicelink.log`. It ends with the address to open.
+**Run it again = repair.** If VoiceLink is already installed, `install.cmd` repairs it: missing tools are installed again, packages and the task are fixed, and your port, settings, certificate and data are kept. Use it after an update too.
+
+**Options** (PowerShell as administrator, in the folder): `powershell -ExecutionPolicy Bypass -File .\install.ps1` plus
+- `-OpenAtLogin`: open the panel in your browser each time you sign in to Windows;
+- `-Port 4000`: use another port (kept on later repairs);
+- `-Captions` (or `-Transcribe`): also install Python and faster-whisper for clip transcription;
+- `-NoService`: no background task; start it yourself with `npm start`.
 
 The first time you open the page, the browser warns about the certificate (it is made on your PC, not by a public authority). Click **Advanced → Continue**. Do this once on each device.
 
 Make sure your home Wi-Fi is set to **Private** (Settings → Network & internet → your network → Network profile type), or other devices can't connect.
+
+**Uninstall**: Start menu → VoiceLink → *Uninstall VoiceLink*, or **Settings → Apps**, or double-click `uninstall.cmd`. It removes the task, firewall rule, shortcuts and Apps entry, then asks whether to delete your data too (default: keep it, so installing again brings everything back). Node.js, ffmpeg and yt-dlp stay installed; remove them in Settings → Apps if you don't need them.
 
 **By hand**: install [Node.js 22+](https://nodejs.org), then in a normal terminal:
 ```powershell
@@ -186,6 +198,8 @@ What's stored where:
 | Status | `systemctl status voicelink` |
 | Live logs | `journalctl -u voicelink -f` |
 | Don't start on boot | `sudo systemctl disable voicelink` |
+| Repair / update | `./install.sh` |
+| Remove | `./uninstall.sh` |
 
 **Windows (scheduled task from `install.ps1`)**, in PowerShell as administrator:
 
@@ -193,15 +207,16 @@ What's stored where:
 |---|---|
 | Start / stop | `Start-ScheduledTask VoiceLink` / `Stop-ScheduledTask VoiceLink` |
 | Status | `Get-ScheduledTask VoiceLink` (State: Running) |
-| Restart | `Stop-ScheduledTask VoiceLink; Start-ScheduledTask VoiceLink` |
-| Live logs | `Get-Content C:\VoiceLink\data\voicelink.log -Wait -Tail 50` (older log: `voicelink.log.1`) |
-| Remove | `.\install.ps1 -Uninstall` (keeps `data\`), then delete the folder to remove everything |
+| Restart | Start menu → VoiceLink → *Restart VoiceLink*, or `restart.cmd` |
+| Live logs | Start menu → VoiceLink → *VoiceLink logs*, or `Get-Content C:\VoiceLink\data\voicelink.log -Wait -Tail 50` (older log: `voicelink.log.1`) |
+| Repair | Start menu → VoiceLink → *Repair VoiceLink*, or `install.cmd` |
+| Remove | Start menu → VoiceLink → *Uninstall VoiceLink*, or `uninstall.cmd` |
 
 Stopping the task lets VoiceLink save the music queue and position first. After a crash it restarts within seconds (longer if it keeps crashing; see the log).
 
 Run only one copy at a time: if the service or task is running, `npm start` fails with "address already in use".
 
-**Update VoiceLink**: `git pull` (or download the new ZIP over the old folder, keeping `data/`, `certs/` and `.env`), then re-run `./install.sh` or `install.ps1`.
+**Update VoiceLink**: `git pull` (or download the new ZIP over the old folder, keeping `data/`, `certs/` and `.env`), then run `./install.sh` or `install.cmd` again (repair).
 **Update yt-dlp** (when music stops working): re-run the installer, or `~/.local/bin/yt-dlp -U` / `yt-dlp -U`, then restart.
 **After a restore** (Admin → Backup → Restore): the server restarts by itself (Linux service, or the Windows task). If you started it with `npm start`, start it again.
 
@@ -221,7 +236,7 @@ Run only one copy at a time: if the service or task is running, `npm start` fail
 | `/vl` commands missing | Wait about a minute, restart Discord. Make sure the bot was invited with the link from **Bot settings** |
 | YouTube search or play fails | Update yt-dlp, restart |
 | No sound at all | Check ffmpeg is installed (`ffmpeg -version`); on Windows set `FFMPEG=` in `.env` to its full path |
-| Windows: "running scripts is disabled" | Use the full command `powershell -ExecutionPolicy Bypass -File .\install.ps1`; if the file came from a ZIP, run `Unblock-File .\install.ps1` |
+| Windows: "running scripts is disabled" | Use `install.cmd`, or the full command `powershell -ExecutionPolicy Bypass -File .\install.ps1`. If the files came from a ZIP: right-click the ZIP → Properties → **Unblock** before extracting |
 | Windows: task shows Running but the page won't open | Read `data\voicelink.log`. Or stop the task and run `npm start` in the folder to see the error |
 | Windows: `ffmpeg` or `yt-dlp` not found after install | Close and reopen PowerShell, then re-run `install.ps1` (it saves their full paths in `.env`) |
 | Windows: transcription says Python is missing | `python` may be only the Microsoft Store shortcut. Re-run `install.ps1 -Captions`, or install Python from python.org and set `PYTHON=` in `.env` |

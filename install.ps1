@@ -1,81 +1,118 @@
-# VoiceLink installer for Windows 10/11. Run in PowerShell as administrator, from the voicelink folder:
-#   powershell -ExecutionPolicy Bypass -File .\install.ps1            (add -Captions for clip transcription)
-# Re-run any time to update or repair. -Uninstall removes the background task and firewall rule (keeps data\).
-param([Alias('Transcribe')][switch]$Captions, [switch]$NoService, [switch]$Uninstall, [int]$Port = 3051)
+# VoiceLink installer for Windows 10/11.
+# Easiest: double-click install.cmd. Or in PowerShell as administrator, from the voicelink folder:
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1
+# Options: -Port 4000  -Captions (or -Transcribe: clip transcription)  -OpenAtLogin (open the panel when you sign in)
+#          -NoService (no background task)  -Uninstall (same as uninstall.ps1)
+# Run it again when VoiceLink is already installed and it repairs: missing tools are installed, packages and
+# the background task are fixed, and your settings, port, certificate and data are kept.
+param([Alias('Transcribe')][switch]$Captions, [switch]$NoService, [switch]$OpenAtLogin, [switch]$Uninstall, [int]$Port = 3051)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+if ($Uninstall) { & "$PSScriptRoot\uninstall.ps1"; exit $LASTEXITCODE }
 function Say($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
+function Fail($m) { Write-Host "`n$m" -ForegroundColor Red; exit 1 }
 function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
 function Has($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
 function Winget($id) { winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null; Refresh-Path }
+function Get-EnvValue($k) { if (Test-Path .env) { $l = Get-Content .env | Where-Object { $_ -match "^$k=" } | Select-Object -Last 1; if ($l) { return $l.Substring($k.Length + 1).Trim() } } }
+function Set-EnvValue($k, $v) { $l = @(Get-Content .env | Where-Object { $_ -notmatch "^$k=" }); Set-Content .env ($l + "$k=$v") -Encoding ASCII }
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) { Write-Host 'Run PowerShell as administrator (right-click > Run as administrator), then run this again.' -ForegroundColor Red; exit 1 }
-function Stop-VoiceLink { Stop-ScheduledTask -TaskName VoiceLink -ErrorAction SilentlyContinue
-  # Also stop a copy left from an older install (it ran server\index.js directly). Stopping run.js makes the server save and exit.
-  $n = (Get-Command node -ErrorAction SilentlyContinue).Source
-  Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -eq $n -and $_.CommandLine -match '(scripts|server)\\(run|index)\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  Start-Sleep 2 }
-if ($Uninstall) {
-  Stop-VoiceLink
-  Unregister-ScheduledTask -TaskName VoiceLink -Confirm:$false -ErrorAction SilentlyContinue
-  Get-NetFirewallRule -DisplayName 'VoiceLink' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-  Say 'Removed the VoiceLink task and firewall rule. Your data\ folder, certs\ and .env are kept; delete the folder to remove everything.'; exit 0
-}
-if (-not (Has winget)) { Write-Host 'winget is missing. Install "App Installer" from the Microsoft Store, then run this again.' -ForegroundColor Red; exit 1 }
+if (-not $admin) { Fail 'Run this as administrator: double-click install.cmd, or right-click PowerShell > Run as administrator.' }
+if ($PSScriptRoot -like "$env:ProgramFiles*") { Fail 'Move the voicelink folder out of Program Files (for example to C:\VoiceLink), then run this again.' }
 
-Say 'Checking Node.js (needs 22.9+)'
+# Already installed? Then repair, and keep the port and settings unless told otherwise.
+$task = Get-ScheduledTask -TaskName VoiceLink -ErrorAction SilentlyContinue
+$repair = [bool]$task -or (Test-Path .env)
+if (-not $PSBoundParameters.ContainsKey('Port') -and (Get-EnvValue PORT)) { $Port = [int](Get-EnvValue PORT) }
+if ($repair) { Say "VoiceLink is already installed here: repairing (port $Port, settings and data kept)" } else { Say "Installing VoiceLink (port $Port)" }
+if (-not (Has winget)) { Fail 'winget is missing. Install "App Installer" from the Microsoft Store, then run this again.' }
+
+Say 'Node.js (needs 22.9+)'
 $ok = (Has node) -and ((node -e "const [a,b]=process.versions.node.split('.').map(Number);console.log(a>22||(a==22&&b>=9))") -eq 'true')
 if (-not $ok) { Winget 'OpenJS.NodeJS.LTS' }
+if (-not (Has node)) { Fail 'Node.js did not install. Install Node.js 22 LTS from nodejs.org, then run this again.' }
 node -v
 
-Say 'Checking ffmpeg'
+Say 'ffmpeg'
 if (-not (Has ffmpeg)) { Winget 'Gyan.FFmpeg' }
+if (-not (Has ffmpeg)) { Fail 'ffmpeg did not install. Close this window, open a new one and run the installer again.' }
 
-Say 'Installing/updating yt-dlp (YouTube music)'
+Say 'yt-dlp (YouTube music)'
 if (Has yt-dlp) { yt-dlp -U -q 2>$null } else { Winget 'yt-dlp.yt-dlp' }
 
 if ($Captions) {
-  Say 'Speech-to-text (Python + faster-whisper)'
+  Say 'Clip transcription (Python + faster-whisper)'
   # 'python' may be only the Microsoft Store shortcut, which does nothing: check that it really runs.
   $py = { try { (& python -c "print('ok')" 2>$null) -eq 'ok' } catch { $false } }
   if (-not (& $py)) { Winget 'Python.Python.3.12' }
-  if (-not (& $py)) { throw 'Python did not install. Install Python 3.12 from python.org (tick "Add to PATH"), then run this again.' }
+  if (-not (& $py)) { Fail 'Python did not install. Install Python 3.12 from python.org (tick "Add to PATH"), then run this again.' }
   python -m pip install --upgrade --quiet faster-whisper
 }
 
-Say 'Installing npm packages'
+# Stop a running copy first: Windows locks files that are in use, so npm could not update them.
+. "$PSScriptRoot\scripts\stop.ps1"
+Say 'npm packages'
 npm install --omit=dev --no-audit --no-fund
-if ($LASTEXITCODE) { throw 'npm install failed' }
+if ($LASTEXITCODE) { Fail 'npm install failed. Check the internet connection and run this again.' }
 
-Say 'HTTPS certificate'
+Say 'HTTPS certificate and settings'
 npm run -s cert
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # The background task may not see this session's PATH, so save full paths and the port in .env.
-function Set-Env($k, $v) { $l = @(Get-Content .env | Where-Object { $_ -notmatch "^$k=" }); Set-Content .env ($l + "$k=$v") }
-Set-Env PORT $Port
-Set-Env FFMPEG (Get-Command ffmpeg).Source
-if (Has yt-dlp) { Set-Env YTDLP (Get-Command yt-dlp).Source }
-if ($Captions) { Set-Env PYTHON (Get-Command python).Source }
+Set-EnvValue PORT $Port
+Set-EnvValue FFMPEG (Get-Command ffmpeg).Source
+if (Has yt-dlp) { Set-EnvValue YTDLP (Get-Command yt-dlp).Source }
+if ($Captions) { Set-EnvValue PYTHON (Get-Command python).Source }
 
-Say "Opening port $Port for private networks"
+Say "Firewall: port $Port for private networks"
 Get-NetFirewallRule -DisplayName 'VoiceLink' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'VoiceLink' -Direction Inbound -Protocol TCP -LocalPort $Port -Profile Private -Action Allow | Out-Null
 
-if ($NoService) { Say 'Done. Start it with: npm start'; exit 0 }
+Say 'Shortcuts (Start menu and desktop)'
+$url = "https://localhost:$Port"
+$menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'VoiceLink'
+New-Item -ItemType Directory -Force $menu | Out-Null
+$sh = New-Object -ComObject WScript.Shell
+function Link($file, $target, $arguments, $desc) { $l = $sh.CreateShortcut($file); $l.TargetPath = $target; $l.Arguments = $arguments; $l.WorkingDirectory = $PSScriptRoot; $l.Description = $desc; $l.Save() }
+$ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+Set-Content "$PSScriptRoot\VoiceLink.url" "[InternetShortcut]`r`nURL=$url`r`n" -Encoding ASCII
+Copy-Item "$PSScriptRoot\VoiceLink.url" "$menu\VoiceLink.url" -Force
+Copy-Item "$PSScriptRoot\VoiceLink.url" (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'VoiceLink.url') -Force
+Link "$menu\VoiceLink logs.lnk" $ps "-NoExit -Command `"Get-Content '$PSScriptRoot\data\voicelink.log' -Wait -Tail 50`"" 'Live VoiceLink log'
+Link "$menu\Restart VoiceLink.lnk" "$PSScriptRoot\restart.cmd" '' 'Restart the VoiceLink server'
+Link "$menu\Repair VoiceLink.lnk" "$PSScriptRoot\install.cmd" '' 'Repair or update VoiceLink'
+Link "$menu\Uninstall VoiceLink.lnk" "$PSScriptRoot\uninstall.cmd" '' 'Remove VoiceLink from this PC'
+$startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'VoiceLink.url'
+if ($OpenAtLogin) { Copy-Item "$PSScriptRoot\VoiceLink.url" $startup -Force } elseif (-not $repair) { Remove-Item $startup -ErrorAction SilentlyContinue }
 
-Say 'Background task (starts with Windows)'
+Say 'Apps list entry (Settings > Apps)'
+$ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+$key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VoiceLink'
+New-Item $key -Force | Out-Null
+$vals = @{ DisplayName = 'VoiceLink'; DisplayVersion = $ver; Publisher = 'VoiceLink (open source)'; InstallLocation = $PSScriptRoot; URLInfoAbout = 'https://github.com/jpmb0816/voicelink'
+  UninstallString = "`"$PSScriptRoot\uninstall.cmd`""; ModifyPath = "`"$PSScriptRoot\install.cmd`""; DisplayIcon = "$ps,0" }
+foreach ($k in $vals.Keys) { Set-ItemProperty $key $k $vals[$k] }
+Set-ItemProperty $key NoRepair 1 -Type DWord
+
+if ($NoService) {
+  Unregister-ScheduledTask -TaskName VoiceLink -Confirm:$false -ErrorAction SilentlyContinue
+  Say "Done. Start it with: npm start   (then open $url)"; exit 0
+}
+
+Say 'Background task (starts with Windows, restarts if it stops)'
 $node = (Get-Command node).Source
 # scripts\run.js restarts VoiceLink if it stops (also after a backup restore) and writes data\voicelink.log.
 $act = New-ScheduledTaskAction -Execute $node -Argument 'scripts\run.js' -WorkingDirectory $PSScriptRoot
 $trg = New-ScheduledTaskTrigger -AtStartup
 $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 $who = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
-Stop-VoiceLink
 Register-ScheduledTask -TaskName VoiceLink -Action $act -Trigger $trg -Settings $set -Principal $who -Force | Out-Null
 Start-ScheduledTask -TaskName VoiceLink
-$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | Select-Object -First 1).IPAddress
 $up = $false; for ($i = 0; $i -lt 15 -and -not $up; $i++) { Start-Sleep 2; $up = Test-NetConnection 127.0.0.1 -Port $Port -InformationLevel Quiet -WarningAction SilentlyContinue }
-if ($up) { Say "Done! Open https://localhost:$Port on this PC or https://${ip}:$Port on other devices" }
-else { Write-Host "VoiceLink did not start. See data\voicelink.log, or stop the task and run 'npm start' here to see the error." -ForegroundColor Red; exit 1 }
-Write-Host 'Manage: Start-ScheduledTask VoiceLink | Stop-ScheduledTask VoiceLink   Logs: Get-Content data\voicelink.log -Wait -Tail 50'
+if (-not $up) { Fail "VoiceLink did not start. See data\voicelink.log (Start menu > VoiceLink > VoiceLink logs)." }
+$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | Select-Object -First 1).IPAddress
+if ($repair) { Say 'Repair complete.' } else { Say 'Installed.' }
+Write-Host "Open $url on this PC (Start menu or desktop: VoiceLink), or https://${ip}:$Port on other devices."
+Write-Host 'It starts with Windows by itself. Start menu > VoiceLink has: logs, restart, repair, uninstall.'
+Start-Process $url

@@ -20,13 +20,11 @@ Web panel for Discord voice bots. Hear a voice room live, talk into it from your
 **Linux / Raspberry Pi**
 ```bash
 git clone https://github.com/jpmb0816/voicelink.git && cd voicelink
-./install.sh
+./install.sh            # again later = repair/update; ./uninstall.sh removes it
 ```
-**Windows** (PowerShell as administrator, in the voicelink folder)
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
-It installs everything with winget and adds a background task that starts with Windows, restarts VoiceLink if it stops, and logs to `data\voicelink.log`. Step-by-step: [docs/SETUP.md, 3b](docs/SETUP.md#3b-install-on-windows).
+It adds a service that starts on boot and a **VoiceLink** app-menu entry. Add `--open-at-login` to open the panel when you sign in.
+
+**Windows**: download the ZIP, extract it (for example to `C:\VoiceLink`) and **double-click `install.cmd`**. It installs everything with winget, adds a background task that starts with Windows and restarts VoiceLink if it stops, desktop and Start menu shortcuts, and an entry in Settings → Apps. Run it again to repair; remove with **Uninstall VoiceLink** in the Start menu or Settings → Apps. Step-by-step: [docs/SETUP.md, 3b](docs/SETUP.md#3b-install-on-windows).
 
 Then open `https://<computer-ip>:3051`, accept the certificate warning, create the first account (it becomes admin), click **Add bot**, paste the token, and use **Bot settings → Open invite link** to add the bot to your server.
 
@@ -109,7 +107,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 - Discord voice uses DAVE end-to-end encryption via `@snazzah/davey`; Discord changes to it may need a package update.
 
 ## Recent changes
-- **2026-12-23**: Windows: the background task now runs `scripts/run.js` (auto-restart, also after a backup restore; log file `data\voicelink.log`; saves state when stopped). `install.ps1 -Uninstall`; detects the fake Microsoft Store `python`. `npm run demo` works on Windows. More Windows troubleshooting in the setup guide.
+- **2026-12-23**: proper installers. Windows: double-click `install.cmd` (asks for admin), shortcuts (panel, logs, restart, repair, uninstall), Settings → Apps entry, `uninstall.cmd`, optional open-at-login; the task runs `scripts/run.js` (auto-restart, also after a backup restore; log in `data\voicelink.log`; saves state when stopped). Linux: `./install.sh` repairs when already installed (keeps port and settings), app-menu entry, `--open-at-login`, `--port`, `--no-service`; new `./uninstall.sh`. Both uninstallers ask before deleting data. `npm run demo` works on Windows.
 - **2026-12-23**: UI fix pass. The soundboard no longer jumps while sounds play, and the page no longer flickers on updates. Connection notices float over the page instead of pushing it down, and short blips are hidden. Multi-select in the Access tab and in Share with accounts. Instant sound replay (cache). Live captions removed (clip transcription stays). Fixed a server crash on Discord voice errors and lost music repeat mode after restart.
 - **2026-12-21**: bots survive internet drops. Before, a failed Discord login (no internet, DNS, Discord down) left the bot in an error state asking to "Fix token", even though the saved token was fine. Now only a real auth failure (401 / close code 4004) counts as a bad token; anything else retries with backoff (5 s up to 5 min) and shows "Can't reach Discord… Retrying". Gateway drops after login also reconnect on their own. The soundboard player no longer pops in on top of the sound grid when a sound plays, and avatars and sound lists no longer flicker on updates.
 - **2026-12-18**: Windows support (`install.ps1`), full [setup guide](docs/SETUP.md), `npm run cert` on any system, MIT license.

@@ -52,7 +52,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - Ideas not done: split `public/app.js` (about 1,600 lines); automated UI test kept in the repo.
 
 ### To do
-- [ ] Test `install.ps1` and a real call on Windows. Prepared 2026-12-23 (not run on Windows): task runs `scripts/run.js` (supervisor: restart with backoff, `data/voicelink.log` rotated at 5 MB, IPC disconnect makes the server save and exit, checked on Linux by killing child and supervisor); `-Uninstall`; Store-alias Python check; `npm run demo` uses `--demo` (no `DEMO=1` shell syntax). Check on Windows: install from ZIP, task survives reboot, restore restarts, `Stop-ScheduledTask` saves the queue, ffmpeg/yt-dlp paths in `.env`, onnxruntime and davey load.
+- [ ] Test `install.ps1` and a real call on Windows. Prepared 2026-12-23 (not run on Windows): task runs `scripts/run.js` (supervisor: restart with backoff, `data/voicelink.log` rotated at 5 MB, IPC disconnect makes the server save and exit, checked on Linux by killing child and supervisor); `-Uninstall`; Store-alias Python check; `npm run demo` uses `--demo` (no `DEMO=1` shell syntax). Installers 2026-12-23: re-run = repair (keeps port from `.env`/unit), shortcuts, Apps entry, uninstallers that ask before deleting data; Linux side syntax- and logic-checked only (not run on this Pi: it would rewrite the live unit). Check on Windows: double-click install.cmd from ZIP, repair, uninstall (keep / delete data), Apps entry, shortcuts, task survives reboot, restore restarts, `Stop-ScheduledTask` saves the queue, ffmpeg/yt-dlp paths in `.env`, onnxruntime and davey load.
 - [ ] Add CI back (removed 2026-12-18: GitHub account billing lock blocks Actions).
 - [ ] Try the "Not checked yet" list above in a real call. Start with `/vl clip`: it covers capture, export and posting.
 - [ ] Give the bot **Attach Files** in channels where clips are posted.
@@ -164,7 +164,9 @@ Known behaviour
 | `server/demo.js` | Fake servers for `npm run demo` |
 | `public/app.js`, `app.css`, `index.html` | The whole interface |
 | `public/worklets.js`, `sw.js` | Audio worklets; service worker |
-| `install.sh`, `install.ps1`, `deploy/` | Installers (Linux, Windows) and systemd units |
+| `install.sh`, `uninstall.sh` | Linux install/repair (systemd service, menu entry) and removal |
+| `install.cmd`, `install.ps1`, `uninstall.cmd`, `uninstall.ps1`, `restart.cmd`, `scripts/stop.ps1` | Windows install/repair (task, shortcuts, Apps entry), removal, restart. `.cmd` files self-elevate; `.gitattributes` keeps them CRLF |
+| `deploy/` | systemd units (example and hardened) |
 | `scripts/run.js` | Supervisor for the Windows task (`npm run service`): restart, log file, clean stop |
 | `scripts/cert.js` | Self-signed HTTPS certificate (`npm run cert`) |
 | `docs/SETUP.md` | Setup guide |

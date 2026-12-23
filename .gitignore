@@ -4,3 +4,4 @@ certs/
 .env
 *.whl
 *.log
+VoiceLink.url
