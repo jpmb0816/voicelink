@@ -7,6 +7,15 @@ const { q, DATA, RIGHTS, PRESETS } = require('./db');
 const { FRAME } = require('./mixer');
 const audit = require('./audit');
 
+// Same-origin check for writes and WebSockets. Behind a local proxy (TRUST_PROXY set: Tailscale Serve / Funnel,
+// Cloudflare Tunnel, Caddy...) the public address may come only in X-Forwarded-Host, so that one counts too.
+function sameOrigin(req) {
+  let o; try { o = new URL(req.headers.origin).host; } catch { return false; }
+  if (o === req.headers.host) return true;
+  const local = /^(::ffff:)?127\.|^::1$/.test(req.socket?.remoteAddress || '');
+  return !!(process.env.TRUST_PROXY && local && o === String(req.headers['x-forwarded-host'] || '').split(',')[0].trim());
+}
+
 class Hub {
   constructor() { this.clients = new Set(); this.bots = new Map(); }
 
@@ -43,8 +52,7 @@ class Hub {
   attach(server) {
     const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
     wss.on('connection', (ws, req) => {
-      const origin = req.headers.origin;
-      try { if (!origin || new URL(origin).host !== req.headers.host) return ws.close(4003, 'bad origin'); } catch { return ws.close(4003, 'bad origin'); }
+      if (!sameOrigin(req)) return ws.close(4003, 'bad origin');
       const acct = readSession(req); if (!acct) return ws.close(4001, 'unauthorized');
       const peer = req.socket.remoteAddress || ''; // only a local proxy (Tailscale Serve) may name the client
       const ip = (process.env.TRUST_PROXY && /^(::ffff:)?127\.|^::1$/.test(peer) && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || peer;
@@ -169,4 +177,4 @@ class Hub {
     }
   }
 }
-module.exports = { Hub };
+module.exports = { Hub, sameOrigin };

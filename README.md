@@ -17,14 +17,29 @@ Web panel for Discord voice bots. Hear a voice room live, talk into it from your
 - A Discord bot token (see the [setup guide](docs/SETUP.md#2-create-the-discord-bot))
 
 ## Quick start
+**Downloads** ([Releases](https://github.com/jpmb0816/voicelink/releases/latest)):
+
+| For | File |
+|---|---|
+| Server on Raspberry Pi 5 / Linux | `voicelink-server-linux.tar.gz` |
+| Server on Windows 10/11 | `VoiceLink-Setup-x.y.z.exe` |
+| Soundboard app for friends (Windows client) | `VoiceLink-Soundboard-Setup-x.y.z.exe` |
+
+**Friends in other homes**: best, put VoiceLink online (Tailscale Funnel, Cloudflare Tunnel or a VPS) so they just open a link; otherwise install Tailscale on the server, your computer and each friend's. See [docs/SETUP.md, 5b](docs/SETUP.md#5b-let-friends-connect-from-anywhere). The panel's **Admin → Let friends connect** and the Windows tray icon show the links.
+
 **Linux / Raspberry Pi**
+```bash
+curl -L https://github.com/jpmb0816/voicelink/releases/latest/download/voicelink-server-linux.tar.gz | tar xz && cd voicelink
+./install.sh            # again later = repair/update; ./uninstall.sh removes it
+```
+Or from git:
 ```bash
 git clone https://github.com/jpmb0816/voicelink.git && cd voicelink
 ./install.sh            # again later = repair/update; ./uninstall.sh removes it
 ```
 It adds a service that starts on boot and a **VoiceLink** app-menu entry. Add `--open-at-login` to open the panel when you sign in.
 
-**Windows**: run **`VoiceLink-Setup-x.y.z.exe`** from the GitHub Releases page (or build it: `npm run build:installer`). It asks for a folder (default `C:\VoiceLink`). Without the setup: download the ZIP, extract it and **double-click `install.cmd`**. It installs everything with winget, adds a background task that starts with Windows and restarts VoiceLink if it stops, desktop and Start menu shortcuts, and an entry in Settings → Apps. Run it again to repair; remove with **Uninstall VoiceLink** (an .exe when installed with the setup) in the Start menu or Settings → Apps. **Soundboard app** for Windows (sign in with Discord): `VoiceLink Soundboard Setup x.y.z.exe`, see [desktop/README.md](desktop/README.md). Step-by-step: [docs/SETUP.md, 3b](docs/SETUP.md#3b-install-on-windows).
+**Windows**: run **`VoiceLink-Setup-x.y.z.exe`** from the GitHub Releases page (or build it: `npm run build:installer`). It asks for a folder (default `C:\VoiceLink`). Without the setup: download the ZIP, extract it and **double-click `install.cmd`**. It installs everything with winget, adds a background task that restarts VoiceLink if it stops, a **VoiceLink** app (desktop and Start menu: starts the server, a tray icon and the panel), a tray icon (start / stop / restart, links, log, settings, Quit stops the server; the server starts only when you start it, or with Windows if you turn that on), and an entry in Settings → Apps. Run it again to repair; remove with **Uninstall VoiceLink** (an .exe when installed with the setup) in the Start menu or Settings → Apps. **Soundboard app** for Windows (sign in with Discord): `VoiceLink-Soundboard-Setup-x.y.z.exe`, see [desktop/README.md](desktop/README.md). Step-by-step: [docs/SETUP.md, 3b](docs/SETUP.md#3b-install-on-windows).
 
 Then open `https://<computer-ip>:3051`, accept the certificate warning, create the first account (it becomes admin), click **Add bot**, paste the token, and use **Bot settings → Open invite link** to add the bot to your server.
 
@@ -107,6 +122,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 - Discord voice uses DAVE end-to-end encryption via `@snazzah/davey`; Discord changes to it may need a package update.
 
 ## Recent changes
+- **2026-12-23**: Windows tray icon (`scripts/tray.ps1`): server status and uptime, start / stop / restart, links for this PC and other devices, log, folder, and settings (start the server with Windows, show the icon at sign-in, open the panel at sign-in, notifications), Copy Tailscale link. New guide for friends in other homes (online with Tailscale Funnel / Cloudflare Tunnel / VPS, or Tailscale on every computer): docs/SETUP.md 5b, the panel's Admin → Let friends connect (links with copy buttons, certificate check), the soundboard app's sign-in and Help. Behind a local proxy with `TRUST_PROXY`, the public address in `X-Forwarded-Host` passes the same-origin check. Releases: Pi/Linux server tarball, Windows server setup, Windows soundboard app. **VoiceLink.exe** (desktop and Start menu) starts the server, the tray icon and the panel; the tray's Quit stops the server. The server no longer starts with Windows unless that setting (or `install.ps1 -AutoStart`) is on, and the installer no longer starts it (`-Start` or the setup's Finish page does).
 - **2026-12-23**: proper installers. Windows: double-click `install.cmd` (asks for admin), shortcuts (panel, logs, restart, repair, uninstall), Settings → Apps entry, `uninstall.cmd`, optional open-at-login; the task runs `scripts/run.js` (auto-restart, also after a backup restore; log in `data\voicelink.log`; saves state when stopped). Linux: `./install.sh` repairs when already installed (keeps port and settings), app-menu entry, `--open-at-login`, `--port`, `--no-service`; new `./uninstall.sh`. Both uninstallers ask before deleting data. `npm run demo` works on Windows.
 - **2026-12-23**: UI fix pass. The soundboard no longer jumps while sounds play, and the page no longer flickers on updates. Connection notices float over the page instead of pushing it down, and short blips are hidden. Multi-select in the Access tab and in Share with accounts. Instant sound replay (cache). Live captions removed (clip transcription stays). Fixed a server crash on Discord voice errors and lost music repeat mode after restart.
 - **2026-12-21**: bots survive internet drops. Before, a failed Discord login (no internet, DNS, Discord down) left the bot in an error state asking to "Fix token", even though the saved token was fine. Now only a real auth failure (401 / close code 4004) counts as a bad token; anything else retries with backoff (5 s up to 5 min) and shows "Can't reach Discord… Retrying". Gateway drops after login also reconnect on their own. The soundboard player no longer pops in on top of the sound grid when a sound plays, and avatars and sound lists no longer flicker on updates.

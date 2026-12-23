@@ -111,7 +111,7 @@ const handlers = {
   play: (g, key) => call('POST', '/play', { body: { g, key } }),
   stop: (g) => call('POST', '/stop', { body: { g } }),
   upload: (x) => call('POST', '/sounds', { form: { g: x.g, name: x.name, emoji: x.emoji || '', board: String(x.board || ''), file: new Blob([x.bytes], { type: x.type || 'audio/mpeg' }) } }),
-  open: (url) => { if (/^https:\/\/(discord\.com|github\.com)\//.test(url)) shell.openExternal(url); },
+  open: (url) => { if (/^https:\/\/(discord\.com|github\.com|tailscale\.com)\//.test(url)) shell.openExternal(url); },
   clearCache: () => { fs.rmSync(CACHE, { recursive: true, force: true }); fs.mkdirSync(AUDIO, { recursive: true }); return { ok: true }; },
 };
 for (const [k, fn] of Object.entries(handlers)) ipcMain.handle(k, (e, ...a) => fn(...a));

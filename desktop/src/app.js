@@ -84,6 +84,7 @@ function signInScreen() {
     h('label', { class: 'f' }, 'Server address', h('div', { class: 'row' }, addr, btn('Connect', connect))),
     S.cert ? h('div', { class: 'note warn' }, h('b', {}, 'Trust this server?'), h('p', {}, 'It uses its own certificate, which is normal for VoiceLink. Only trust it if this is your VoiceLink server.'), h('code', {}, S.cert.fp), h('div', { class: 'row' }, btn('Trust and continue', async () => { const r = await vl.trust(S.cert.fp); if (r.error) return toast(r.error, true); S.cert = null; boot(); }, 'pri'))) : null,
     S.err ? h('div', { class: 'note bad' }, S.err) : null,
+    S.err ? reachHint() : null,
     !S.cert && !S.err && !S.bots.length ? h('p', { class: 'mut small' }, 'No bot on this server allows app sign-in yet. The VoiceLink admin turns it on in the bot settings.') : null,
     S.bots.map((b) => h('div', { class: 'botrow' }, avatar(b.avatar, b.name), h('div', { class: 'grow' }, h('b', {}, b.name), h('div', { class: 'small ' + (b.online ? 'ok' : 'mut') }, b.online ? 'Online' : 'Offline')),
       h('button', { class: 'btn discord', onclick: async (e) => { e.target.disabled = true; const r = await vl.signIn(b.id, b.appId); e.target.disabled = false; if (r.error) toast(r.error, true); else if (r.user) { toast(`Signed in as ${r.user.name}`); boot(); } } }, 'Sign in with Discord'))),
@@ -175,12 +176,19 @@ function addTab() {
   return h('section', { class: 'add' }, h('div', { class: 'card' }, h('h2', {}, 'Add a custom sound'), drop, pick, info,
     h('div', { class: 'row' }, h('label', { class: 'f emo-l' }, 'Emoji', emoji), h('label', { class: 'f grow' }, 'Name', name)), h('label', { class: 'f' }, 'Board', board), h('div', { class: 'row end' }, go)));
 }
+// Not at the server's home: the admin gives an online link, or everyone uses Tailscale (see docs/SETUP.md 5b).
+const TS_DL = 'https://tailscale.com/download', FRIENDS = 'https://github.com/jpmb0816/voicelink/blob/main/docs/SETUP.md#5b-let-friends-connect-from-anywhere';
+const ext = (url, text) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); vl.open(url); } }, text);
+function reachHint() {
+  return h('div', { class: 'note warn' }, h('b', {}, 'Not on the same network as the server?'),
+    h('p', { class: 'small' }, 'Use the online link from the VoiceLink admin. If there is none, install ', ext(TS_DL, 'Tailscale'), ' on this PC, sign in, accept the server the admin shared with you, and enter its Tailscale address (https://100.x.x.x:3051 or https://name.tailnet.ts.net). ', ext(FRIENDS, 'Guide')));
+}
 function helpTab() {
   const n = S.me.bot.name;
   return h('section', { class: 'help' }, h('div', { class: 'card' }, h('h2', {}, 'How it works'),
     h('ol', {}, h('li', {}, `Join a voice channel in Discord where ${n} is (or bring it in with `, h('code', {}, '/vl join'), ').'), h('li', {}, 'Click a sound: everyone in the channel hears it.'), h('li', {}, 'Right-click or ▶ previews a sound on this PC only. ★ keeps it in Favorites.'), h('li', {}, 'Stop my sounds stops what you started.')),
     h('h3', {}, 'Problems'),
-    h('ul', {}, h('li', {}, h('b', {}, '"Join the same voice channel": '), 'you and the bot must be in the same voice channel.'), h('li', {}, h('b', {}, 'No access: '), 'a server admin gives it with ', h('code', {}, '/vl allow'), ' or in the VoiceLink web panel, Access tab.'), h('li', {}, h('b', {}, 'Server not listed: '), 'your Discord account is not in that server. Join it, or use another account (menu at the top right).'), h('li', {}, h('b', {}, 'Offline: '), 'saved sounds still show; playing needs the server.')),
+    h('ul', {}, h('li', {}, h('b', {}, '"Join the same voice channel": '), 'you and the bot must be in the same voice channel.'), h('li', {}, h('b', {}, 'No access: '), 'a server admin gives it with ', h('code', {}, '/vl allow'), ' or in the VoiceLink web panel, Access tab.'), h('li', {}, h('b', {}, 'Server not listed: '), 'your Discord account is not in that server. Join it, or use another account (menu at the top right).'), h('li', {}, h('b', {}, 'Offline: '), 'saved sounds still show; playing needs the server.'), h('li', {}, h('b', {}, 'Away from the server\'s home: '), 'use the online link from the VoiceLink admin, or ', ext(TS_DL, 'Tailscale'), ' with the server shared to you. ', ext(FRIENDS, 'Guide'))),
     h('p', { class: 'mut small' }, `Server: ${S.cfg.server} · App ${S.cfg.version}`)));
 }
 document.addEventListener('keydown', (e) => { if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); $('.bar input')?.focus(); } if (e.key === 'Escape' && S.q) { S.q = ''; render(); } });

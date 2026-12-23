@@ -28,12 +28,12 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 !define MUI_UNICON "icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Install VoiceLink"
-!define MUI_WELCOMEPAGE_TEXT "VoiceLink runs your Discord bots in voice channels from a web panel.$\r$\n$\r$\nSetup copies VoiceLink, then installs what it needs (Node.js, ffmpeg, yt-dlp) with winget, and sets it to start with Windows.$\r$\n$\r$\nAn internet connection is needed. This can take a few minutes."
+!define MUI_WELCOMEPAGE_TEXT "VoiceLink runs your Discord bots in voice channels from a web panel.$\r$\n$\r$\nSetup copies VoiceLink, then installs what it needs (Node.js, ffmpeg, yt-dlp) with winget, and adds VoiceLink (starts the server, a tray icon and the panel).$\r$\n$\r$\nAn internet connection is needed. This can take a few minutes."
 !define MUI_DIRECTORYPAGE_TEXT_TOP "VoiceLink keeps its data (accounts, bots, sounds) in this folder. Do not choose Program Files: the background task must be able to write here."
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Open VoiceLink now"
-!define MUI_FINISHPAGE_RUN_FUNCTION OpenPanel
-!define MUI_FINISHPAGE_TEXT "VoiceLink is installed and starts with Windows by itself.$\r$\n$\r$\nThe first time, your browser warns about the certificate: that is normal, accept it once.$\r$\n$\r$\nStart menu > VoiceLink has the log, restart, repair and uninstall."
+!define MUI_FINISHPAGE_RUN_TEXT "Start VoiceLink now (server, tray icon and panel)"
+!define MUI_FINISHPAGE_RUN_FUNCTION StartApp
+!define MUI_FINISHPAGE_TEXT "VoiceLink is installed. It does not start by itself: open VoiceLink (desktop or Start menu) to start the server, the tray icon and the panel. Quit in the tray icon stops it. To start it with Windows: tray icon > Settings.$\r$\n$\r$\nThe first time, your browser warns about the certificate: that is normal, accept it once.$\r$\n$\r$\nStart menu > VoiceLink has VoiceLink, the log, repair and uninstall."
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENSE"
@@ -45,7 +45,6 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 !insertmacro MUI_LANGUAGE "English"
 
 Var PS
-Var Port
 
 ; Setup is 32-bit: Sysnative gives the 64-bit PowerShell, so HKLM (Apps entry) is the real one, not WOW6432Node.
 !macro SetPS un
@@ -76,12 +75,9 @@ Function .onVerifyInstDir
     Abort
 FunctionEnd
 
-Function OpenPanel
-  ReadINIStr $Port "$INSTDIR\VoiceLink.url" "InternetShortcut" "URL"
-  ${If} $Port == ""
-    StrCpy $Port "https://localhost:3051"
-  ${EndIf}
-  ExecShell "open" "$Port"
+; explorer.exe starts it as the signed-in person: setup itself runs as administrator.
+Function StartApp
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\VoiceLink.exe"'
 FunctionEnd
 
 Section "VoiceLink" SecMain
@@ -94,7 +90,7 @@ Section "VoiceLink" SecMain
   File /r "${STAGE}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall VoiceLink.exe"
   DetailPrint "Setting up VoiceLink (this downloads what it needs)…"
-  ; -NoBrowser: the Finish page offers to open the panel instead.
+  ; The server is not started: the Finish page offers to (VoiceLink.exe).
   nsExec::ExecToLog '"$PS" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\install.ps1" -NoBrowser'
   Pop $0
   ${If} $0 != 0
@@ -120,6 +116,7 @@ Section "Uninstall"
   !include "${FILES}"
   RMDir /r "$INSTDIR\node_modules"
   Delete "$INSTDIR\VoiceLink.url"
+  Delete "$INSTDIR\VoiceLink.exe"
   Delete "$INSTDIR\Uninstall VoiceLink.exe"
   ${If} $RemoveData == ""
     DetailPrint "Kept: $INSTDIR\data, certs and .env"

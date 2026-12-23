@@ -2,7 +2,7 @@
 
 From nothing to a working bot in a Discord voice room: create the Discord bot, install VoiceLink on Linux / Raspberry Pi or Windows, connect them, then run and maintain it.
 
-**Contents**: [1. What you need](#1-what-you-need) · [2. Create the Discord bot](#2-create-the-discord-bot) · [3a. Install on Linux / Raspberry Pi](#3a-install-on-linux--raspberry-pi) · [3b. Install on Windows](#3b-install-on-windows) · [4. First run](#4-first-run) · [5. Use it from phones and other devices](#5-use-it-from-phones-and-other-devices) · [6. Optional extras](#6-optional-extras) · [7. Configuration](#7-configuration) · [8. Running, stopping, updating](#8-running-stopping-updating) · [9. Troubleshooting](#9-troubleshooting)
+**Contents**: [1. What you need](#1-what-you-need) · [2. Create the Discord bot](#2-create-the-discord-bot) · [3a. Install on Linux / Raspberry Pi](#3a-install-on-linux--raspberry-pi) · [3b. Install on Windows](#3b-install-on-windows) · [4. First run](#4-first-run) · [5. Use it from phones and other devices](#5-use-it-from-phones-and-other-devices) · [5b. Let friends connect from anywhere](#5b-let-friends-connect-from-anywhere) · [6. Optional extras](#6-optional-extras) · [7. Configuration](#7-configuration) · [8. Running, stopping, updating](#8-running-stopping-updating) · [9. Troubleshooting](#9-troubleshooting)
 
 ---
 
@@ -41,7 +41,15 @@ You don't need to create an invite link in the portal: VoiceLink makes one with 
 ## 3a. Install on Linux / Raspberry Pi
 Tested on Raspberry Pi OS (Debian 12, 64-bit) on a Raspberry Pi 5. Other Debian/Ubuntu systems use the same steps.
 
-**Easy way** (recommended):
+**From the release** (recommended; no git needed): download and run the installer.
+```bash
+curl -L https://github.com/jpmb0816/voicelink/releases/latest/download/voicelink-server-linux.tar.gz | tar xz
+cd voicelink
+./install.sh
+```
+To update later, run the same two first lines in the same place (your data, `.env` and certificate stay), then `./install.sh` again.
+
+**With git** (to follow the latest code):
 ```bash
 sudo apt install -y git
 git clone https://github.com/jpmb0816/voicelink.git
@@ -94,11 +102,13 @@ Without the setup:
 
 1. Download VoiceLink: on GitHub click **Code → Download ZIP** and extract it (for example to `C:\VoiceLink`), or `git clone https://github.com/jpmb0816/voicelink.git`.
 2. Open the folder and **double-click `install.cmd`**. Click **Yes** when Windows asks for administrator rights. If Windows SmartScreen says it protected your PC, click **More info → Run anyway**.
-3. Wait until it says **Installed.** Your browser opens the panel by itself.
+3. Wait until it says **Installed.** The **VoiceLink tray icon** appears in the notification area (bottom right; it may be under the **^** arrow). To start VoiceLink, open **VoiceLink** on the desktop or in the Start menu: it starts the server, the tray icon and the panel in your browser.
 
 **What it does**: installs Node.js LTS, ffmpeg and yt-dlp with winget, the npm packages, an HTTPS certificate and `.env`; opens the port in Windows Firewall for **Private** networks only; and adds:
-- a background task **VoiceLink** that starts with Windows (even before you sign in) and restarts VoiceLink if it stops (a crash, or after a backup restore). It runs `scripts\run.js`, which writes the log to `data\voicelink.log`;
-- **shortcuts**: *VoiceLink* on the desktop and in the Start menu (opens the panel), plus a Start menu folder **VoiceLink** with *VoiceLink logs*, *Restart VoiceLink*, *Repair VoiceLink* and *Uninstall VoiceLink*;
+- a background task **VoiceLink** that runs the server and restarts it if it stops (a crash, or after a backup restore). It runs `scripts\run.js`, which writes the log to `data\voicelink.log`. It does **not** start by itself: start it with **VoiceLink** (desktop or Start menu) or the tray icon, or turn on *Start the server when Windows starts* in the tray's settings (then it starts even before you sign in);
+- a **tray icon** (see [8. Running, stopping, updating](#8-running-stopping-updating)), shown each time you sign in;
+- **`VoiceLink.exe`**, built during the install from `installer\launcher.cs` with the C# compiler that comes with Windows. It starts the server, the tray icon and the panel (`VoiceLink.exe --tray`: only the tray icon, used at sign-in);
+- **shortcuts**: *VoiceLink* on the desktop and in the Start menu (`VoiceLink.exe`), plus a Start menu folder **VoiceLink** with *VoiceLink logs*, *Restart VoiceLink*, *Repair VoiceLink* and *Uninstall VoiceLink*;
 - an entry in **Settings → Apps → Installed apps** (Modify = repair, Uninstall = remove).
 
 **Run it again = repair.** If VoiceLink is already installed, `install.cmd` repairs it: missing tools are installed again, packages and the task are fixed, and your port, settings, certificate and data are kept. Use it after an update too.
@@ -107,7 +117,9 @@ Without the setup:
 - `-OpenAtLogin`: open the panel in your browser each time you sign in to Windows;
 - `-Port 4000`: use another port (kept on later repairs);
 - `-Captions` (or `-Transcribe`): also install Python and faster-whisper for clip transcription;
-- `-NoService`: no background task; start it yourself with `npm start`.
+- `-AutoStart`: start the server when Windows starts (same as the tray setting; `-NoAutoStart` turns it off; a repair keeps the current choice);
+- `-Start`: at the end, open VoiceLink (server, tray icon and panel);
+- `-NoService`: no background task; the tray's *Start server* then runs `scripts\run.js` without it, or start it yourself with `npm start`.
 
 The first time you open the page, the browser warns about the certificate (it is made on your PC, not by a public authority). Click **Advanced → Continue**. Do this once on each device.
 
@@ -146,7 +158,45 @@ Try it without Discord: `npm run demo` starts with fake servers and members (sig
 - Always use **https://**. Browsers only allow listening and the microphone on secure pages.
 - The certificate is made for the IPs the computer had when `npm run cert` ran. If the IP changes, run `npm run cert -- --force` and restart. A fixed IP (DHCP reservation in your router) avoids this.
 - On a phone, use the browser menu → **Add to Home screen / Install app**. Audio then keeps playing in the background with lock-screen controls.
-- **Outside your home**: don't forward the port on your router. Use a VPN such as [Tailscale](https://tailscale.com) instead; with Tailscale Serve, set `HOST=<lan-ip>,127.0.0.1` (section 7) so both can use the same port.
+- **Outside your home**: don't forward the port on your router. Put VoiceLink online with a tunnel, or use [Tailscale](https://tailscale.com): see [5b](#5b-let-friends-connect-from-anywhere). (If Tailscale Serve must use the same port as VoiceLink, set `HOST=<lan-ip>,127.0.0.1`, section 7.)
+
+---
+
+## 5b. Let friends connect from anywhere
+Your friends need a link to your VoiceLink server: in a browser, or in the [Windows soundboard app](../desktop/README.md). At home, the local links (section 5) work. For friends in their own homes, pick one of these.
+
+### Option 1 (best): put VoiceLink online
+Friends just open one link, from any device, and install nothing. Choose one:
+
+- **Tailscale Funnel** (from the computer that runs VoiceLink, no router changes). Install [Tailscale](https://tailscale.com/download) on it and sign in, then:
+  ```bash
+  sudo tailscale funnel --bg https+insecure://localhost:3051    # Windows: tailscale funnel --bg https+insecure://localhost:3051
+  ```
+  The link is `https://<machine-name>.<your-tailnet>.ts.net`, with a real certificate (no warning). `tailscale funnel status` shows it; `tailscale funnel --https=443 off` stops it.
+- **Cloudflare Tunnel** (needs a free Cloudflare account and a domain on it). Install `cloudflared`, create a tunnel to `https://localhost:3051` with *No TLS Verify* on, and give it a hostname such as `voicelink.example.com`. To try it without a domain: `cloudflared tunnel --url https://localhost:3051 --no-tls-verify` prints a temporary `trycloudflare.com` link.
+- **A cloud server (VPS)**, for example a small Linux VPS, or a free ARM one. Install VoiceLink there with `./install.sh` (section 3a), open the port in the provider's firewall, or put [Caddy](https://caddyserver.com) in front for a domain with a real certificate.
+
+With Funnel, Cloudflare Tunnel or Caddy in front, add `TRUST_PROXY=loopback` to `.env` and restart (section 7). VoiceLink then accepts the public address and sees the real visitor addresses.
+
+**Before going online**, because anyone can reach the sign-in page:
+- in **Admin**, keep **Allow new accounts** off, or on with **Require admin approval**;
+- turn on **two-factor** for admin accounts (Account menu), and use long passwords;
+- keep VoiceLink updated, and make a backup (Admin → Backup).
+
+### Option 2: Tailscale on every computer
+If you can't put it online, make a private network with [Tailscale](https://tailscale.com) (free for personal use). Nothing is open to the internet.
+
+1. Install Tailscale on **the computer that runs VoiceLink**, on **your computer** and on **each friend's computer or phone**, and sign in on each.
+2. Share the VoiceLink machine with your friends: [Tailscale admin console](https://login.tailscale.com/admin/machines) → the VoiceLink machine → **⋯ → Share** → send them the invite. They accept it with their own Tailscale account (they don't join your whole network).
+3. Friends open `https://<tailscale-ip>:3051` (the `100.x.x.x` address). **Admin → Let friends connect** in the panel, and the tray icon's **Copy Tailscale link** on Windows, show this link.
+4. If the panel shows a **certificate** badge next to the Tailscale link, Tailscale was installed after the certificate was made: run `npm run cert -- --force` in the VoiceLink folder and restart VoiceLink.
+
+To skip the certificate warning, use **Tailscale Serve** on the VoiceLink computer: `tailscale serve --bg https+insecure://localhost:3051`. Friends then open `https://<machine-name>.<your-tailnet>.ts.net`, and you add `TRUST_PROXY=loopback` to `.env`.
+
+### Then, for each friend
+1. Send them the link (Option 1 or 2).
+2. They create an account, if you allow sign-ups, or you make one for them. Or they use the **Windows soundboard app** and sign in with Discord: no VoiceLink account is needed (the admin turns it on in **Bot settings → Desktop soundboard app**).
+3. Give them access in the bot's **Access** tab, or in Discord with `/vl allow`.
 
 ---
 
@@ -205,13 +255,24 @@ What's stored where:
 | Repair / update | `./install.sh` |
 | Remove | `./uninstall.sh` |
 
-**Windows (scheduled task from `install.ps1`)**, in PowerShell as administrator:
+**Windows: the tray icon.** Click the VoiceLink icon in the notification area (left or right click). It shows the version, whether the server runs and since when, the port, and whether it starts with Windows. The icon has a green dot while the server runs, an orange dot while it starts or stops, and is grey when it is stopped.
+
+- **Open panel**, **Copy link for this PC** (`https://localhost:3051`) and **Copy link for phones and other devices** (`https://<this PC's IP>:3051`);
+- **Start server**, **Stop server**, **Restart server** (no admin rights needed);
+- **Show log**, **Open VoiceLink folder**, **Setup guide**;
+- **Settings**: *Start the server when Windows starts* (off by default; changing it asks for admin rights), *Show this icon when I sign in*, *Open the panel when I sign in*, *Notify me when the server starts or stops*;
+- **Quit**: stops the server, then closes the tray icon. Open **VoiceLink** to start everything again.
+
+**VoiceLink** (desktop, Start menu, `VoiceLink.exe`) starts the server if it is stopped, shows the tray icon and opens the panel once the server answers. At sign-in only the tray icon is shown; the server starts only when you open VoiceLink or click *Start server* (or with Windows, if you turn that on). Its own settings are in `%APPDATA%\VoiceLink\tray.json`.
+
+**Windows (scheduled task from `install.ps1`)**, in PowerShell:
 
 | Task | Command |
 |---|---|
-| Start / stop | `Start-ScheduledTask VoiceLink` / `Stop-ScheduledTask VoiceLink` |
-| Status | `Get-ScheduledTask VoiceLink` (State: Running) |
-| Restart | Start menu → VoiceLink → *Restart VoiceLink*, or `restart.cmd` |
+| Start / stop | tray icon, or `Start-ScheduledTask VoiceLink` / `Stop-ScheduledTask VoiceLink` |
+| Status | tray icon, or `Get-ScheduledTask VoiceLink` (State: Running) |
+| Start with Windows (on / off) | tray icon → Settings, or `install.cmd -AutoStart` / `install.cmd -NoAutoStart` |
+| Restart | tray icon, Start menu → VoiceLink → *Restart VoiceLink*, or `restart.cmd` |
 | Live logs | Start menu → VoiceLink → *VoiceLink logs*, or `Get-Content C:\VoiceLink\data\voicelink.log -Wait -Tail 50` (older log: `voicelink.log.1`) |
 | Repair | Start menu → VoiceLink → *Repair VoiceLink*, or `install.cmd` |
 | Remove | Start menu → VoiceLink → *Uninstall VoiceLink*, or `uninstall.cmd` |

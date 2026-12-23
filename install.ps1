@@ -1,11 +1,13 @@
 # VoiceLink installer for Windows 10/11.
 # Easiest: double-click install.cmd. Or in PowerShell as administrator, from the voicelink folder:
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1
-# Options: -Port 4000  -Captions (or -Transcribe: clip transcription)  -OpenAtLogin (open the panel when you sign in)  -NoBrowser (do not open the panel at the end)
+# Options: -Port 4000  -Captions (or -Transcribe: clip transcription)  -OpenAtLogin (open the panel when you sign in)  -NoBrowser (accepted, no effect: nothing opens unless -Start)
+#          -AutoStart / -NoAutoStart (start the server when Windows starts, or not; a repair keeps the choice)  -Start (start the server, tray and panel at the end, like VoiceLink.exe)
 #          -NoService (no background task)  -Uninstall (same as uninstall.ps1)
+# The server starts only when you start it (tray icon > Start server), unless -AutoStart or the tray's setting says otherwise.
 # Run it again when VoiceLink is already installed and it repairs: missing tools are installed, packages and
 # the background task are fixed, and your settings, port, certificate and data are kept.
-param([Alias('Transcribe')][switch]$Captions, [switch]$NoService, [switch]$OpenAtLogin, [switch]$Uninstall, [switch]$NoBrowser, [int]$Port = 3051)
+param([Alias('Transcribe')][switch]$Captions, [switch]$NoService, [switch]$OpenAtLogin, [switch]$Uninstall, [switch]$NoBrowser, [switch]$AutoStart, [switch]$NoAutoStart, [switch]$Start, [int]$Port = 3051)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 if ($Uninstall) { & "$PSScriptRoot\uninstall.ps1"; exit $LASTEXITCODE }
@@ -50,7 +52,9 @@ if ($Captions) {
   python -m pip install --upgrade --quiet faster-whisper
 }
 
-# Stop a running copy first: Windows locks files that are in use, so npm could not update them.
+# Stop a running copy first: Windows locks files that are in use, so npm could not update them. The tray is closed
+# too (it is opened again at the end) and the server stays stopped unless -Start.
+& "$PSScriptRoot\scripts\tray.ps1" -Quit
 . "$PSScriptRoot\scripts\stop.ps1"
 Say 'npm packages'
 npm install --omit=dev --no-audit --no-fund
@@ -69,6 +73,13 @@ Say "Firewall: port $Port for private networks"
 Get-NetFirewallRule -DisplayName 'VoiceLink' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'VoiceLink' -Direction Inbound -Protocol TCP -LocalPort $Port -Profile Private -Action Allow | Out-Null
 
+Say 'VoiceLink.exe (starts the server, the tray icon and the panel)'
+# Built here with the C# compiler that comes with Windows (.NET Framework 4), from installer\launcher.cs.
+$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"; if (-not (Test-Path $csc)) { $csc = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" }
+$exe = "$PSScriptRoot\VoiceLink.exe"
+& $csc /nologo /target:winexe /optimize "/win32icon:$PSScriptRoot\installer\icon.ico" "/out:$exe" "$PSScriptRoot\installer\launcher.cs"
+if ($LASTEXITCODE -or -not (Test-Path $exe)) { Fail 'VoiceLink.exe could not be built (see the messages above). Run this again; if it keeps failing, enable .NET Framework 4 in Windows Features.' }
+
 Say 'Shortcuts (Start menu and desktop)'
 $url = "https://localhost:$Port"
 $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'VoiceLink'
@@ -77,8 +88,9 @@ $sh = New-Object -ComObject WScript.Shell
 function Link($file, $target, $arguments, $desc) { $l = $sh.CreateShortcut($file); $l.TargetPath = $target; $l.Arguments = $arguments; $l.WorkingDirectory = $PSScriptRoot; $l.Description = $desc; $l.Save() }
 $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 Set-Content "$PSScriptRoot\VoiceLink.url" "[InternetShortcut]`r`nURL=$url`r`n" -Encoding ASCII
-Copy-Item "$PSScriptRoot\VoiceLink.url" "$menu\VoiceLink.url" -Force
-Copy-Item "$PSScriptRoot\VoiceLink.url" (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'VoiceLink.url') -Force
+# Older installs had the panel link (.url) there; VoiceLink.exe replaces it.
+$desk = [Environment]::GetFolderPath('CommonDesktopDirectory')
+Remove-Item "$menu\VoiceLink.url", "$desk\VoiceLink.url", "$menu\VoiceLink tray.lnk" -ErrorAction SilentlyContinue
 Link "$menu\VoiceLink logs.lnk" $ps "-NoExit -Command `"Get-Content '$PSScriptRoot\data\voicelink.log' -Wait -Tail 50`"" 'Live VoiceLink log'
 Link "$menu\Restart VoiceLink.lnk" "$PSScriptRoot\restart.cmd" '' 'Restart the VoiceLink server'
 Link "$menu\Repair VoiceLink.lnk" "$PSScriptRoot\install.cmd" '' 'Repair or update VoiceLink'
@@ -86,6 +98,16 @@ Link "$menu\Repair VoiceLink.lnk" "$PSScriptRoot\install.cmd" '' 'Repair or upda
 $unexe = "$PSScriptRoot\Uninstall VoiceLink.exe"; $un = if (Test-Path $unexe) { $unexe } else { "$PSScriptRoot\uninstall.cmd" }
 $icon = if (Test-Path "$PSScriptRoot\installer\icon.ico") { "$PSScriptRoot\installer\icon.ico" } else { "$ps,0" }
 Link "$menu\Uninstall VoiceLink.lnk" $un '' 'Remove VoiceLink from this PC'
+# Tray icon: status, start / stop / restart, links, settings. Shown at sign-in unless turned off in its settings.
+# VoiceLink (desktop, Start menu): starts the server, the tray icon and the panel. At sign-in: only the tray icon.
+# Opened through explorer.exe so they run as the signed-in person, not as administrator.
+function Open-Tray { $t = Join-Path $env:TEMP 'VoiceLink tray.lnk'; Link $t $exe '--tray' ''; Start-Process explorer.exe "`"$t`"" }
+$appLink = "$menu\VoiceLink.lnk"
+Link $appLink $exe '' 'Start VoiceLink: server, tray icon and panel'
+Copy-Item $appLink "$desk\VoiceLink.lnk" -Force
+$trayCfg = Join-Path $env:APPDATA 'VoiceLink\tray.json'
+$trayOff = try { (Get-Content $trayCfg -Raw -ErrorAction Stop | ConvertFrom-Json).trayAtSignIn -eq $false } catch { $false }
+if (-not $trayOff) { Link (Join-Path ([Environment]::GetFolderPath('Startup')) 'VoiceLink tray.lnk') $exe '--tray' 'VoiceLink tray icon (does not start the server)' }
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'VoiceLink.url'
 if ($OpenAtLogin) { Copy-Item "$PSScriptRoot\VoiceLink.url" $startup -Force } elseif (-not $repair) { Remove-Item $startup -ErrorAction SilentlyContinue }
 
@@ -100,22 +122,26 @@ Set-ItemProperty $key NoRepair 1 -Type DWord
 
 if ($NoService) {
   Unregister-ScheduledTask -TaskName VoiceLink -Confirm:$false -ErrorAction SilentlyContinue
-  Say "Done. Start it with: npm start   (then open $url)"; exit 0
+  Open-Tray
+  Say "Done. Start it from the VoiceLink tray icon (or: npm start), then open $url"; exit 0
 }
 
-Say 'Background task (starts with Windows, restarts if it stops)'
+Say 'Background task (restarts VoiceLink if it stops)'
 $node = (Get-Command node).Source
 # scripts\run.js restarts VoiceLink if it stops (also after a backup restore) and writes data\voicelink.log.
 $act = New-ScheduledTaskAction -Execute $node -Argument 'scripts\run.js' -WorkingDirectory $PSScriptRoot
-$trg = New-ScheduledTaskTrigger -AtStartup
+# Start with Windows only when asked (-AutoStart, or the tray's setting, which a repair keeps).
+$auto = if ($AutoStart -or $NoAutoStart) { [bool]$AutoStart } else { [bool]($task -and ($task.Triggers | Where-Object { $_ -and $_.Enabled })) }
+$trg = if ($auto) { @(New-ScheduledTaskTrigger -AtStartup) } else { @() }
 $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 $who = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
-Register-ScheduledTask -TaskName VoiceLink -Action $act -Trigger $trg -Settings $set -Principal $who -Force | Out-Null
-Start-ScheduledTask -TaskName VoiceLink
-$up = $false; for ($i = 0; $i -lt 15 -and -not $up; $i++) { Start-Sleep 2; $up = Test-NetConnection 127.0.0.1 -Port $Port -InformationLevel Quiet -WarningAction SilentlyContinue }
-if (-not $up) { Fail "VoiceLink did not start. See data\voicelink.log (Start menu > VoiceLink > VoiceLink logs)." }
+if ($trg.Count) { Register-ScheduledTask -TaskName VoiceLink -Action $act -Trigger $trg -Settings $set -Principal $who -Force | Out-Null }
+else { Register-ScheduledTask -TaskName VoiceLink -Action $act -Settings $set -Principal $who -Force | Out-Null }
+# -Start: VoiceLink.exe starts the server, the tray icon and the panel. Otherwise only the tray icon.
+if ($Start) { Start-Process explorer.exe "`"$exe`"" } else { Open-Tray }
 $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | Select-Object -First 1).IPAddress
 if ($repair) { Say 'Repair complete.' } else { Say 'Installed.' }
-Write-Host "Open $url on this PC (Start menu or desktop: VoiceLink), or https://${ip}:$Port on other devices."
-Write-Host 'It starts with Windows by itself. Start menu > VoiceLink has: logs, restart, repair, uninstall.'
-if (-not $NoBrowser) { Start-Process $url }
+Write-Host 'Start VoiceLink with the VoiceLink icon (desktop or Start menu): it starts the server, the tray icon and the panel.'
+Write-Host 'The tray icon (notification area) starts, stops and restarts the server, and has the links and settings. Quit stops the server.'
+if ($auto) { Write-Host 'The server starts with Windows (change it in the tray icon > Settings).' } else { Write-Host 'The server starts only when you start it (VoiceLink icon, or tray icon > Start server). To start it with Windows: tray icon > Settings.' }
+Write-Host "Once it runs: $url on this PC, or https://${ip}:$Port on other devices."

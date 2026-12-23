@@ -1581,6 +1581,25 @@ async function audioModal() {
 }
 
 // ---------- admin ----------
+// Admin: how friends reach this server. Best online (a link that works anywhere); otherwise Tailscale on every computer.
+const GUIDE = 'https://github.com/jpmb0816/voicelink/blob/main/docs/SETUP.md#5b-let-friends-connect-from-anywhere';
+function friendsBox(n) {
+  if (!n) return null;
+  const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
+  const links = (l) => h('div', { class: 'col' }, l.map((x) => h('div', { class: 'row' }, h('code', { class: 'grow ell' }, x.url),
+    x.cert ? null : h('span', { class: 'badge warn', title: 'The certificate does not cover this address yet: run npm run cert -- --force on the server, then restart it.' }, 'certificate'),
+    h('button', { class: 'btn sm', onclick: () => navigator.clipboard.writeText(x.url).then(() => toast('Copied')) }, 'Copy'))));
+  return h('div', { class: 'box col' }, h('b', {}, 'Let friends connect'),
+    h('p', { class: 'small mut' }, 'Friends open VoiceLink in their browser, or in the Windows soundboard app, with a link to this server. Links below only work at home unless you do one of these:'),
+    h('div', { class: 'sec' }, h('b', {}, '1. Best: put VoiceLink online'),
+      h('p', { class: 'small mut' }, 'Then friends just open one link from anywhere. Run VoiceLink on a small cloud server (VPS), or publish it from this computer with Tailscale Funnel or Cloudflare Tunnel (no router changes). Before you do: keep sign-ups off or with approval (above), and turn on two-factor for admins.')),
+    h('div', { class: 'sec' }, h('b', {}, '2. Otherwise: Tailscale on every computer'),
+      h('p', { class: 'small mut' }, 'Install Tailscale on this server, on your computer and on each friend\'s computer or phone. In the Tailscale admin console, share this machine with your friends. They then open:'),
+      n.tailscale.length ? links(n.tailscale) : h('p', { class: 'small' }, 'Tailscale is not on this server yet. ', ext('https://tailscale.com/download', 'Download Tailscale'), ', then reload this page.')),
+    n.lan.length ? h('div', { class: 'sec' }, h('b', {}, 'Same home network'), links(n.lan)) : null,
+    h('p', { class: 'small' }, ext(GUIDE, 'Step-by-step guide'), ' · The certificate warning is normal for these links: accept it once per device.'));
+}
+
 async function renderAdmin(main) {
   let d; try { d = await api('/admin'); } catch (e) { errT(e); S.page = 'bot'; return renderMain(); }
   const upd = (id, body) => api(`/admin/accounts/${id}`, { method: 'PATCH', body }).then(() => renderAdmin(main)).catch(errT);
@@ -1591,6 +1610,7 @@ async function renderAdmin(main) {
       h('div', { class: 'box col' }, h('b', {}, 'Sign-ups'),
         h('label', { class: 'switch' }, h('span', {}, 'Allow new accounts', h('div', { class: 'small mut' }, 'Show "Create account" on the sign-in page.')), h('input', { type: 'checkbox', checked: d.settings.registration, onchange: (e) => setS({ registration: e.target.checked }) })),
         h('label', { class: 'switch' }, h('span', {}, 'Require admin approval', h('div', { class: 'small mut' }, 'New accounts wait as Pending until approved.')), h('input', { type: 'checkbox', checked: d.settings.approval, onchange: (e) => setS({ approval: e.target.checked }) }))),
+      friendsBox(d.network),
       h('div', { class: 'box' }, h('b', {}, `Accounts (${d.accounts.length})`), h('div', { style: null, class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['User', 'Role', 'Status', 'Bots', ''].map((t) => h('th', {}, t)))),
         h('tbody', {}, d.accounts.map((a) => h('tr', {},
           h('td', {}, h('div', { class: 'row' }, h('span', { class: 'dot ' + (a.online ? 'online' : ''), title: a.online ? 'Online' : 'Offline' }), h('b', {}, a.username), a.id === S.me.id ? h('span', { class: 'badge' }, 'You') : null)),

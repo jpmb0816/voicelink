@@ -8,7 +8,7 @@ const express = require('express');
 const multer = require('multer');
 const { q, enc, dec, getSetting, setSetting, DATA, RIGHTS, PRESETS } = require('./db');
 const A = require('./auth');
-const { Hub } = require('./hub');
+const { Hub, sameOrigin } = require('./hub');
 const { Bot } = require('./bot');
 require('./music'); // clears the temporary cache at startup
 const tts = require('./tts');
@@ -42,9 +42,7 @@ require('./appapi').routes(app, hub); // desktop soundboard app (Bearer tokens)
 app.use('/api', express.json({ limit: '32kb' }), (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (req.method !== 'GET') { // CSRF: same-origin only
-    const o = req.headers.origin; let ok = false;
-    try { ok = !!o && new URL(o).host === req.headers.host; } catch {}
-    if (!ok) return res.status(403).json({ error: 'Bad origin.' });
+    if (!sameOrigin(req)) return res.status(403).json({ error: 'Bad origin.' });
   }
   req.acct = A.readSession(req);
   if (req.acct) return audit.als.run({ source: 'web', accountId: req.acct.id, actor: req.acct.username, device: req.acct.device, ip: ip(req), action: (req.method + ' ' + req.path.replace(/\d+/g, ':id')).slice(0, 40) }, next);
@@ -147,7 +145,17 @@ app.get('/api/admin', need, admin, (req, res) => res.json({
   settings: { registration: getSetting('registration', '0') === '1', approval: getSetting('approval', '1') === '1' },
   accounts: q(`SELECT a.id,a.username,a.role,a.status,a.created,a.totp IS NOT NULL tfa,(SELECT COUNT(*) FROM bots b WHERE b.owner_id=a.id) bots FROM accounts a ORDER BY a.id`).all()
     .map((a) => ({ ...a, online: hub.accountOnline(a.id) })),
+  network: netInfo(),
 }));
+// Addresses for the Admin page's "Let friends connect" box: local network and Tailscale (100.64.0.0/10), and
+// whether the certificate covers each one (if not: npm run cert -- --force, then restart).
+function netInfo() {
+  const all = Object.entries(os.networkInterfaces()).flatMap(([n, l]) => (l || []).filter((i) => i.family === 'IPv4' && !i.internal && !/^169\.254\./.test(i.address)).map((i) => ({ n, a: i.address })));
+  const isTs = (i) => { const [x, y] = i.a.split('.').map(Number); return (x === 100 && y >= 64 && y < 128) || /tailscale/i.test(i.n); };
+  let san = ''; try { san = new crypto.X509Certificate(fs.readFileSync(path.join(CD, 'cert.pem'))).subjectAltName || ''; } catch {}
+  const mk = (i) => ({ url: `${TLS ? 'https' : 'http'}://${i.a}:${PORT}`, cert: !TLS || san.split(', ').includes(`IP Address:${i.a}`) });
+  return { port: PORT, lan: all.filter((i) => !isTs(i)).map(mk), tailscale: all.filter(isTs).map(mk) };
+}
 app.put('/api/admin/settings', need, admin, (req, res) => {
   const b = req.body || {};
   if ('registration' in b) setSetting('registration', b.registration ? 1 : 0);

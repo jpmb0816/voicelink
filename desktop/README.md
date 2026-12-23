@@ -3,8 +3,8 @@
 A small Windows app for one job: play and add soundboard sounds through a VoiceLink bot. People sign in with Discord, so nobody needs a VoiceLink account.
 
 ## For people using it
-1. Install `VoiceLink Soundboard Setup x.y.z.exe`. Windows SmartScreen may warn because the app is not signed: choose **More info → Run anyway**.
-2. Enter the VoiceLink server address, for example `https://192.168.1.195:3051`, and click **Connect**.
+1. Install `VoiceLink-Soundboard-Setup-x.y.z.exe` (GitHub Releases). Windows SmartScreen may warn because the app is not signed: choose **More info → Run anyway**.
+2. Enter the VoiceLink server address, for example `https://192.168.1.195:3051`, and click **Connect**. Away from the server's home, use the online link from the admin, or the Tailscale address (`https://100.x.x.x:3051`) after installing Tailscale and accepting the shared server: see [docs/SETUP.md, 5b](../docs/SETUP.md#5b-let-friends-connect-from-anywhere).
 3. The first time, check the certificate fingerprint and click **Trust and continue**. VoiceLink uses its own certificate. If the fingerprint ever changes, the app says so.
 4. Click **Sign in with Discord**.
 5. Join the bot's voice channel in Discord, then click a sound. Right-click or ▶ previews a sound on your PC only, and ★ adds it to Favorites.
