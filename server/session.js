@@ -4,9 +4,7 @@ const OpusScript = require('opusscript');
 const { Mixer, FRAME } = require('./mixer');
 const { Vad } = require('./vad');
 const tts = require('./tts');
-const stt = require('./stt');
 const { q } = require('./db');
-const { PROMPT } = stt;
 const clips = require('./clips');
 
 // Speech-band filter (250 Hz–3.5 kHz) for voice detection only: 2 cheap biquads, audio itself is untouched
@@ -32,9 +30,9 @@ class Session {
     this._autosave = setInterval(() => { if (this.music) this.saveState(); }, 10000); this._autosave.unref?.();
     try { const r = q('SELECT data FROM sess_state WHERE bot_id=? AND guild_id=?').get(bot.id, guildId); if (r) { const d = JSON.parse(r.data);
       const ok = (x) => x && typeof x.label === 'string' && (x.yt || x.text || (x.file && require('fs').existsSync(x.file)));
-      this.history = (d.history || []).filter(ok); this.musicQ = (d.musicQ || []).filter(ok); if (d.cur?.item && ok(d.cur.item)) this.musicQ.unshift({ ...d.cur.item, ss: d.cur.pos || 0 }); // resume where it stopped this.repeat = d.repeat || 'off';
+      this.history = (d.history || []).filter(ok); this.musicQ = (d.musicQ || []).filter(ok); if (d.cur?.item && ok(d.cur.item)) this.musicQ.unshift({ ...d.cur.item, ss: d.cur.pos || 0 }); // resume where it stopped
+      this.repeat = d.repeat || 'off';
       queueMicrotask(() => { if (!this.mixer) return; if (d.vol != null) this.mixer.musicVol = d.vol; if (d.ttsVol != null) this.mixer.ttsVol = d.ttsVol; if (d.sfxVol != null) this.mixer.sfxVol = d.sfxVol; if (d.masterVol != null) this.mixer.masterVol = d.masterVol; }); } } catch {}
-    this.captions = { on: false, lang: 'auto' }; this.cap = new Map();
     this.reconnects = 0; this.rejoining = false; this.since = null;
     this.mixer = new Mixer((stream) => this.bot.voicePlay(this, stream));
     this.mixer.onDuck = (g, why) => this.bot.hub.toGuild(this.bot.id, this.guildId, { t: 'duck', g: Math.round(g * 100) / 100, why });
@@ -83,7 +81,6 @@ class Session {
     if (this.channelId) this.bot.emitEvent?.('bot.leave', { guildId: this.guildId, channelId: this.channelId });
     this.channelId = null; this.talker = null; this.lock = null; this.follow = null;
     this.queue.length = 0; this.music = null; this.mixer.stopClips(); this.mixer.mic.length = 0;
-    this.cap.clear(); this.captions.on = false;
     this.speaking.clear(); for (const t of this.spkT?.values() || []) clearTimeout(t); this.spkT?.clear(); this.vad?.clear(); this.bpf?.clear(); this.ai?.clear(); for (const d of this.decoders.values()) d.delete?.(); this.decoders.clear();
     this.bot.emitRoom(this.guildId); this.bot.emitGuilds();
   }
@@ -133,39 +130,8 @@ class Session {
     if (!this.speaking.has(uid)) this.setSpeaking(uid, true); // green ring: any audio from Discord
     clearTimeout(this.spkT?.get(uid)); (this.spkT ||= new Map()).set(uid, setTimeout(() => { this.spkT.delete(uid); this.setSpeaking(uid, false); }, 500));
     this.bot.hub.audio(this.bot.id, this.guildId, out);
-    if (this.captions.on) this.capPush(uid, out.subarray(3));
-  }
-  // ---- captions: buffer per speaker, flush on silence or 15 s ----
-  capPush(uid, mono48) {
-    let c = this.cap.get(uid); if (!c) { c = { parts: [], n: 0, t0: Date.now() }; this.cap.set(uid, c); }
-    c.parts.push(Buffer.from(mono48)); c.n += mono48.length / 2;
-    if (c.n >= 48000 * 15) this.capFlush(uid);
-  }
-  capFlush(uid) {
-    const c = this.cap.get(uid); this.cap.delete(uid);
-    if (!c || c.n < 48000 * 0.6) return;
-    const src = Buffer.concat(c.parts), out = Buffer.alloc(Math.floor(c.n / 3) * 2);
-    for (let i = 0, j = 0; j < out.length; i += 6, j += 2) out.writeInt16LE(((src.readInt16LE(i) + src.readInt16LE(i + 2) + src.readInt16LE(i + 4)) / 3) | 0, j);
-    const lang = this.captions.lang, cid = this.channelId;
-    stt.transcribe(out, { lang: lang === 'auto' ? null : lang, prompt: PROMPT[lang] }, (r) => { if (r?.text) this.addCaption(uid, r.text, r.lang, c.t0, cid); });
-  }
-  addCaption(uid, text, lang, ts = Date.now(), cid = this.channelId) {
-    const c = { uid, name: this.bot.memberName(this.guildId, uid), text: text.slice(0, 1000), lang: lang || '', ts };
-    q('INSERT INTO transcripts(bot_id,guild_id,channel_id,user_id,name,text,lang,ts) VALUES(?,?,?,?,?,?,?,?)').run(this.bot.id, this.guildId, cid || '', uid, c.name, c.text, c.lang, ts);
-    this.bot.hub.toGuild(this.bot.id, this.guildId, { t: 'caption', c });
-    this.bot.emitEvent?.('caption', { guildId: this.guildId, channelId: cid, userId: uid, name: c.name, text: c.text });
-  }
-  setCaptions({ on, lang }, by) {
-    const was = this.captions.on;
-    if (typeof on === 'boolean') this.captions.on = on;
-    if (['auto', 'en', 'tl'].includes(lang)) this.captions.lang = lang;
-    if (!this.captions.on) this.cap.clear();
-    if (this.captions.on && !was && this.channelId) this.bot.sendChat(this.guildId, 'Live captions are on in this voice room. Speech here is being transcribed.').catch(() => {});
-    this.bot.log(`${by} turned captions ${this.captions.on ? 'on (' + this.captions.lang + ')' : 'off'}`);
-    this.bot.emitRoom(this.guildId);
   }
   setSpeaking(uid, on) {
-    if (!on && this.cap.has(uid)) this.capFlush(uid);
     if (on === this.speaking.has(uid)) return;
     on ? this.speaking.add(uid) : this.speaking.delete(uid);
     this.bot.hub.toGuild(this.bot.id, this.guildId, { t: 'speaking', id: uid, on });
@@ -315,7 +281,7 @@ class Session {
   state() {
     return { channelId: this.channelId, selfMute: this.selfMute, selfDeaf: this.selfDeaf, follow: this.follow,
       lock: this.lock && { username: this.lock.username, device: this.lock.device, accountId: this.lock.accountId },
-      rejoining: this.rejoining, captions: this.captions, stt: stt.status(), talking: !!this.talker, speaking: [...this.speaking], playing: this.playing && this.playing.label, queue: this.queue.map((q) => q.label), history: this.hist(), music: this.musicState(), vols: this.vols(), fx: this.fxState() };
+      rejoining: this.rejoining, talking: !!this.talker, speaking: [...this.speaking], playing: this.playing && this.playing.label, queue: this.queue.map((q) => q.label), history: this.hist(), music: this.musicState(), vols: this.vols(), fx: this.fxState() };
   }
   destroy() { this.leave(); this.mixer.destroy(); }
 }

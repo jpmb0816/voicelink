@@ -7,7 +7,6 @@ const G = [
   { id: '901', name: 'Barkada HQ', channels: [['c1', 'Lobby', 'Voice'], ['c2', 'Gaming', 'Voice'], ['c3', 'Chill Kwentuhan', 'Voice'], ['c4', 'Stage Night', 'Events', true], ['c5', 'Staff Only', 'Private', false, false]] },
   { id: '902', name: 'Dev Squad PH', channels: [['d1', 'Standup', 'Work'], ['d2', 'Pairing', 'Work']] },
 ];
-const LINES = ['Tara, start na natin yung game.', 'Wait lang, nag-loload pa ako.', 'Sino may extra na healing potion?', 'Okay guys, push tayo sa mid.', 'GG! Ang galing nung last round.', 'Brb, kukuha lang ako ng tubig.'];
 class DemoBot extends Bot {
   start() {
     this.where2 = { c2: [0, 1, 2, 3, 4], c3: [5, 6], d1: [7] };
@@ -16,7 +15,7 @@ class DemoBot extends Bot {
       .map(([n, c], i) => ({ id: 'm' + i, author: people.find((p) => p.name === n), content: c, ts: Date.now() - (5 - i) * 6e4, files: [] }));
     this.owners = new Set();
     this.setStatus('online');
-    this.timer = setInterval(() => { for (const s of this.sessions.values()) if (s.channelId) { const ids = this.where2[s.channelId] || []; const id = people[ids[Math.random() * ids.length | 0]]?.id; if (id) { s.setSpeaking(id, true); setTimeout(() => s.setSpeaking(id, false), 900); if (s.captions.on && Math.random() < 0.5) s.addCaption(id, LINES[Math.random() * LINES.length | 0], 'tl'); } } }, 1500);
+    this.timer = setInterval(() => { for (const s of this.sessions.values()) if (s.channelId) { const ids = this.where2[s.channelId] || []; const id = people[ids[Math.random() * ids.length | 0]]?.id; if (id) { s.setSpeaking(id, true); setTimeout(() => s.setSpeaking(id, false), 900); } } }, 1500);
   }
   stop(silent) { clearInterval(this.timer); for (const s of this.sessions.values()) s.destroy(); this.sessions.clear(); if (!silent) this.setStatus('offline'); }
   info() { return { id: this.id, name: this.name, status: this.status, error: null, warn: null, tag: 'BarkadaBot#0420', settings: this.settings, avatar: av(9) }; }

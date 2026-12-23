@@ -60,7 +60,7 @@ const q = (sql) => db.prepare(sql);
 const getSetting = (k, def) => { const r = q('SELECT v FROM settings WHERE k=?').get(k); return r ? r.v : def; };
 const setSetting = (k, v) => q('INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, String(v));
 
-const RIGHTS = ['listen', 'chat', 'talk', 'tts', 'sound', 'move', 'self', 'moderate', 'follow', 'schedule', 'captions', 'record'];
+const RIGHTS = ['listen', 'chat', 'talk', 'tts', 'sound', 'move', 'self', 'moderate', 'follow', 'schedule', 'record'];
 const PRESETS = { listener: ['listen', 'chat'], controller: RIGHTS.filter((r) => r !== 'record') }; // recording must be granted on purpose
 
 module.exports = { keyHex: KEY.toString('hex'), RIGHTS, PRESETS, db, q, enc, dec, getSetting, setSetting, DATA };

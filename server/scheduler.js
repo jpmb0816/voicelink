@@ -4,7 +4,7 @@ const path = require('path');
 const { q, DATA } = require('./db');
 const audit = require('./audit');
 
-const ACTIONS = ['join', 'leave', 'tts', 'sound', 'mute', 'deafen', 'captions'];
+const ACTIONS = ['join', 'leave', 'tts', 'sound', 'mute', 'deafen'];
 const validTz = (tz) => { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } };
 function parts(ts, tz) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short' }).formatToParts(ts).map((x) => [x.type, x.value]));
@@ -44,7 +44,7 @@ function clean(b, bot) {
   if (s.action === 'join') { s.params.channel = String(p.channel || '').slice(0, 25); bot.vchan(String(b.guild), s.params.channel); }
   if (s.action === 'tts') { s.params.text = String(p.text || '').trim().slice(0, 500); if (!s.params.text) throw new Error('Type the TTS text.'); s.params.lang = ['auto', 'en', 'tl', 'taglish'].includes(p.lang) ? p.lang : 'auto'; }
   if (s.action === 'sound') { s.params.id = Number(p.id); if (!q('SELECT 1 FROM sounds WHERE id=? AND bot_id=?').get(s.params.id, bot.id)) throw new Error('Pick a sound.'); }
-  if (['mute', 'deafen', 'captions'].includes(s.action)) s.params.on = !!p.on;
+  if (['mute', 'deafen'].includes(s.action)) s.params.on = !!p.on;
   return s;
 }
 
@@ -60,7 +60,7 @@ async function run(hub, s) {
     case 'sound': { needCh(); const r = q('SELECT name,file FROM sounds WHERE id=? AND bot_id=?').get(p.id, b.id); if (!r) throw new Error('Sound deleted'); se.enqueue({ file: path.join(DATA, 'sounds', r.file), label: r.name }); b.log(`${by} played ${r.name}`); break; }
     case 'mute': needCh(); se.setSelf({ mute: p.on }, by); break;
     case 'deafen': needCh(); se.setSelf({ deaf: p.on }, by); break;
-    case 'captions': needCh(); se.setCaptions({ on: p.on }, by); break;
+    default: throw new Error('This action is no longer available. Delete the schedule.');
   }
 }
 async function fire(hub, s, slot) {

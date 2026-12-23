@@ -149,9 +149,6 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px
 }
 @media (min-width:981px){.mtabs,.menubtn{display:none!important}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-.cap{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:10px;background:var(--p1);border:1px solid var(--line)}
-.cap .txt{white-space:pre-wrap;word-break:break-word}
-.caps{display:flex;flex-direction:column;gap:6px;overflow:auto;flex:1;min-height:120px}
 mark{background:rgba(123,108,255,.35);color:inherit;border-radius:3px}
 .code{background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12px;overflow-x:auto;white-space:pre;margin:0}
 .warnt{color:var(--warn)}
@@ -163,7 +160,6 @@ mark{background:rgba(123,108,255,.35);color:inherit;border-radius:3px}
 .meter i.m-warn{background:var(--warn)}.meter i.m-bad{background:var(--bad)}.stat .meter i{background:var(--ok)}.stat .meter i.m-warn{background:var(--warn)}.stat .meter i.m-bad{background:var(--bad)}
 a.btn{text-decoration:none}
 
-.seg{display:flex;gap:2px;padding:3px;background:var(--p1);border:1px solid var(--line);border-radius:10px}.seg button{flex:1;padding:6px 8px;border:0;border-radius:7px;background:none;color:var(--mut);cursor:pointer;white-space:nowrap}.seg button.on{background:var(--p3);color:var(--tx)}
 progress{height:6px;border:0;border-radius:3px;background:var(--p3);accent-color:var(--acc);overflow:hidden}progress::-webkit-progress-bar{background:var(--p3)}progress::-webkit-progress-value{background:var(--acc)}progress::-moz-progress-bar{background:var(--acc)}
 #queue{display:flex;flex-direction:column;gap:10px}
 .body{position:relative;grid-template-columns:var(--chw,250px) 1fr var(--sdw,360px)!important}
@@ -244,3 +240,19 @@ progress{height:6px;border:0;border-radius:3px;background:var(--p3);accent-color
 .who{display:flex;align-items:center;gap:10px;width:100%;padding:8px 2px;border:0;border-top:1px solid var(--line);background:none;text-align:left}
 button.who{cursor:pointer}button.who:hover{background:var(--p3)}
 .cmdrow{display:flex;flex-wrap:wrap;gap:2px 12px;justify-content:space-between}
+/* 2026-12-23 polish */
+.tabs button{transition:background .12s,color .12s}.tabs button:hover:not(.on){background:var(--p2);color:var(--tx)}
+.tabs button.on{box-shadow:inset 0 -2px 0 var(--acc)}
+.li{transition:border-color .12s}.li:hover{border-color:#3a4252}
+.player.fx .row:last-child{min-height:30px}.player.fx b{min-height:1.45em}
+.player{transition:opacity .15s}
+.pchips{display:flex;flex-wrap:wrap;gap:6px}.pchips:empty{display:none}.pchips .chip{padding-right:2px}
+.who input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc);pointer-events:none;flex:none}
+button.who[aria-pressed=true]{background:rgba(123,108,255,.1)}
+.panel>b,.panel .sec>b{font-size:13px;letter-spacing:.02em}
+.empty{border:1px dashed var(--line);border-radius:var(--r)}
+.members .empty,.pane>.empty{border:0}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.dsgrid{contain:layout}
+/* The side pane never scrolls itself: its tabs stay put and only #side scrolls, so the scroll position survives re-renders (this was the soundboard jump). */
+.pane.side{overflow:hidden}.pane.side>#side{overflow:auto;overscroll-behavior:contain}

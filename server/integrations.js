@@ -6,8 +6,8 @@ const express = require('express');
 const { q, enc, dec, DATA } = require('./db');
 const { limited } = require('./auth');
 
-const SCOPES = ['chat', 'tts', 'sound', 'move', 'self', 'captions'];
-const EVENTS = ['member.join', 'member.leave', 'bot.join', 'bot.leave', 'control.takeover', 'caption', 'command', 'schedule.run'];
+const SCOPES = ['chat', 'tts', 'sound', 'move', 'self'];
+const EVENTS = ['member.join', 'member.leave', 'bot.join', 'bot.leave', 'control.takeover', 'command', 'schedule.run'];
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 // ---- webhooks ----
@@ -117,8 +117,7 @@ function v1(hub) {
       case 'deafen': need('self'); inCh(); s.setSelf({ deaf: req.body.on !== false }, by); break;
       case 'stop': if (!req.key.scopes.some((x) => x === 'tts' || x === 'sound')) need('tts'); s.stopAudio(by); break;
       case 'chat': { need('chat'); const t = str(req.body.text, 2000); if (!t) throw new Error('"text" is required.'); await b.sendChat(gid, t, by); break; }
-      case 'captions': need('captions'); inCh(); s.setCaptions({ on: req.body.on !== false, lang: req.body.lang }, by); break;
-      default: throw new Error('Unknown action. Use: tts, sound, join, leave, mute, deafen, stop, chat, captions.');
+      default: throw new Error('Unknown action. Use: tts, sound, join, leave, mute, deafen, stop, chat.');
     }
     res.json({ ok: true });
   }));

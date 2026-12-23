@@ -1,7 +1,7 @@
 # VoiceLink: project file
 
 Everything about the project in one place: what it does, how it is built, what is pending, known limits and history.
-Last updated: 2026-12-18. Setup: [docs/SETUP.md](docs/SETUP.md). Feature overview: [README.md](README.md).
+Last updated: 2026-12-23. Setup: [docs/SETUP.md](docs/SETUP.md). Feature overview: [README.md](README.md).
 
 Rules for changes: check every change for bugs, UI/UX, security and code quality; then update sections 1 to 3 here and add a line to the History.
 
@@ -27,12 +27,27 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Clip size limit (deletes oldest unkept) | Not tested | All of it. Try with clips you can lose |
 | Entrance sounds | Simulated: passed | Someone really joining a room |
 | Soundboard panel in Discord (`/vl sounds`, `/vl soundpanel`) | Simulated clicks: passed | Real clicks in a real call |
-| Access tab | Simulated and demo: passed | Real member search and names |
+| Access tab (incl. many people at once, bulk remove) | Simulated and demo: passed | Real member search and names |
 | Sound hotkeys | Browser: passed | |
 | Music and Spotify | Real links, search and audio stream: passed (2026-12-15) | |
 | Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
 
 ## 2. Pending
+### Last work (2026-12-23): UI fix pass: done, not yet tried in a real call
+- [x] Crash fix: an unhandled `error` on the voice connection (Discord HTTP 522) stopped the whole server on 2026-12-22. It is now logged (`conn.on('error')` in `server/bot.js`), and unhandled promise rejections are logged instead of crashing.
+- [x] Static files are revalidated on every load (were cached 1 h), and the service worker cache was bumped to `vl-v4`, so fixes reach browsers at once.
+- [x] Soundboard jump: the real cause was the side pane scrolling as a whole, so each re-render clamped the scroll position. Now only `#side` scrolls and the tabs stay fixed. The TTS / sound player and the volume rows are built once and updated in place, at a fixed height.
+- [x] Flicker: header, viewers, banners, channels, room and dock use `put()`, which skips the DOM update when the markup did not change. Speaking rings are toggled in place (`paintSpeaking`). Unchanged sound cards are kept on re-render. Images decode synchronously.
+- [x] Live captions removed everywhere (tab, `/api/v1` action, webhook event, schedule action, `captions` right, transcript export). Stored captions are deleted at startup. Clip transcription stays. Old schedules with the captions action fail with a clear message.
+- [x] Access tab: give access to many people at once (tick people, pick permissions). **Select** mode removes many entries at once (per box **All**, or **Select all**). The server takes `targets: [...]` in `permAdd` / `permDel` (at most 50), and one failure does not block the rest.
+- [x] Bugs: music repeat mode was not restored after a restart (code commented out by accident). A `dsound` play was counted before the rights check.
+- [x] Checked headless with `npm run demo` (Chromium via playwright-core in a scratch folder): grid stays in place while 3 sounds stack up, no room re-render during play, Access grant / bulk remove works, all tabs open without errors.
+
+**Handoff / next**
+- Restart the service to load the server changes: `sudo systemctl restart voicelink`. Then hard-refresh the page once.
+- Try in a real call: play several sounds quickly, watch for jumps and flicker; leave it running to confirm no more crashes (`journalctl -u voicelink -f`).
+- Ideas not done: the same multi-select for **Share with accounts** (bot settings); split `public/app.js` (about 1,600 lines); automated UI test kept in the repo.
+
 ### To do
 - [ ] Test `install.ps1` and a real call on Windows.
 - [ ] Add CI back (removed 2026-12-18: GitHub account billing lock blocks Actions).
@@ -82,8 +97,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - Transcription: pause, resume, stop, show / hide, model picker (Tiny, Base, Small, Medium, Large v3 Turbo), search with jump.
 - Storage view with optional size limit. Recording off per server or per person; `/vl recordme` to opt yourself out.
 
-**Captions**: live speech-to-text with search and .txt export.
-**Schedules**: once or weekly: join, leave, TTS, sound, mute, deafen, captions. Auto-leave when alone.
+**Schedules**: once or weekly: join, leave, TTS, sound, mute, deafen. Auto-leave when alone.
 **Accounts**: register / approve, admin role, sharing with exact rights, signed-in devices, two-factor login.
 **Admin**: system health, encrypted backup and restore, daily auto-backup, audit log with CSV.
 **Integrations**: API keys and signed webhooks.
@@ -106,14 +120,13 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Clip posted to Discord | Kept under about 9.5 MB, so up to about 39 min |
 | TTS text | 500 characters |
 | Music cache | 1 GB, emptied on every start |
-| Captions / audit log / login | Kept 30 days / 90 days / 30 days |
+| Audit log / login | Kept 90 days / 30 days |
 | API | 60 requests per minute per key |
 
 Known behaviour
 - The restart itself is a silent gap in a recording.
 - Skip silence shortens gaps to about a second; it doesn't remove them.
 - Hotkeys don't work while another window or a game is focused. That is what prevents clashes.
-- A picked transcription model also applies to live captions. Models bigger than Base may be too slow for captions on the Pi.
 - Clip audio is not in backups.
 - YouTube playback depends on yt-dlp; update it when music breaks.
 
@@ -132,7 +145,7 @@ Known behaviour
 | `server/index.js` | HTTP server, most API routes, startup and shutdown |
 | `server/hub.js` | WebSocket, who is online, control lock, live actions |
 | `server/bot.js` | Discord client, `/vl` commands, chat, entrance trigger |
-| `server/session.js` | One bot in one server: voice connection, queue, music, captions |
+| `server/session.js` | One bot in one server: voice connection, queue, music |
 | `server/mixer.js` | Mixes audio into Opus frames, runs ffmpeg |
 | `server/clips.js` | Clips, recording, editor export, transcription jobs, storage |
 | `server/access.js` | Who may use a bot from Discord (per person and permission), unique bot names |
@@ -163,14 +176,14 @@ Stored in `data/` (not in git): `voicelink.db`, `secret.key`, `sounds/`, `clips/
 | `sounds`, `boards`, `board_items`, `sound_favs`, `sound_uses`, `entrances` | Sounds and how they are used |
 | `layouts` | Layout profiles: sort and order per view. Phrases are stored only as hashes |
 | `clips`, `clip_mode`, `clip_off`, `rec_out` | Clips with edits and transcripts; clip mode on; recording off; people opted out |
-| `transcripts` | Live captions |
+| `transcripts` | Unused since 2026-12-23 (live captions removed; emptied at startup) |
 | `schedules`, `api_keys`, `webhooks`, `audit` | As named |
 
 In `clips`, `len = 0` means the recording is still running or waiting to resume; `tjob` holds an unfinished transcription.
 
 ## 8. API
-- Public: `POST /api/v1/bots/ID/actions` and `GET /api/v1/bots/ID/status` with `Authorization: Bearer vlk_...`. Actions: tts, sound, join, leave, mute, deafen, stop, chat, captions.
-- Webhook events: member.join / leave, bot.join / leave, control.takeover, caption, command, schedule.run. Signed with HMAC-SHA256.
+- Public: `POST /api/v1/bots/ID/actions` and `GET /api/v1/bots/ID/status` with `Authorization: Bearer vlk_...`. Actions: tts, sound, join, leave, mute, deafen, stop, chat.
+- Webhook events: member.join / leave, bot.join / leave, control.takeover, command, schedule.run. Signed with HMAC-SHA256.
 - Page (login cookie): `/api/bots/:id/` + sounds, boards, entrances, clips, schedules, shares, settings, audit, transcript, integrations; `/api/admin/`, `/api/music/`, `/api/tts/`, `/api/sfx/`, `/api/stt/model`.
 - List every route: `grep -nE "app\.(get|post|put|patch|delete)\(" server/*.js`. Clip routes start with the `B` prefix in `clips.js`.
 
@@ -188,8 +201,8 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - Same-site cookies plus Origin checks, security headers, login rate limit, and a rights check on every action.
 - Uploads are size-limited; ffmpeg reads them only through a pipe.
 - Webhooks may call local addresses on purpose (Home Assistant). Only add URLs you trust.
-- Rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, captions, record. `record` is never in a preset and must be given on purpose.
-- The bot posts a notice in chat when recording, clip mode or captions turn on. If someone opts out with `/vl recordme`, only they can undo it.
+- Rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, record. `record` is never in a preset and must be given on purpose.
+- The bot posts a notice in chat when recording, or clip mode turns on. If someone opts out with `/vl recordme`, only they can undo it.
 - Bots are never recorded.
 
 ## 11. Decisions
@@ -218,6 +231,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **2026-12-18**: going public: MIT license, Windows installer, `npm run cert`, full setup guide (GUIDE.md merged into it), CI on Ubuntu and Windows, Node 22.9+ (needed by `--env-file-if-exists`).
 - **2026-12-18**: legal pages moved into `legal/` and updated for self-hosting, Discord access lists, layouts and the Discord sound panel.
 - **2026-12-21**: network loss no longer looks like a lost token: login errors other than a 401 / close code 4004 retry with backoff (5 s to 5 min, `Bot.retry` in `server/bot.js`); gateway disconnects and invalidated sessions restart the client; the panel shows a "Can't reach Discord" banner while it retries. Soundboard player is always shown (idle when nothing plays) and the "N playing" list moved into a menu, so the layout does not jump. Flicker fixes: avatars and Discord sound emojis are no longer lazy-loaded (a lazy image in a rebuilt node painted blank for a frame); Discord sounds, Top and Recent keep the old list while refreshing on tab switch and WebSocket reconnect instead of showing skeletons; duplicate `dsounds` requests are skipped.
+- **2026-12-23**: crash on Discord voice errors fixed; soundboard jump fixed (side pane scroll); less flicker (skip unchanged renders, player updated in place); live captions removed (stored captions deleted); Access tab gives and removes access for many people at once; repeat mode restored after restart; files revalidated on every load.
 
 ---
 

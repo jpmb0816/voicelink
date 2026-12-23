@@ -13,7 +13,7 @@ Web panel for Discord voice bots. Hear a voice room live, talk into it from your
 ## Requirements
 - Linux (Debian, Ubuntu, Raspberry Pi OS) or Windows 10/11
 - Node.js 22.9+, ffmpeg, yt-dlp (the installers set these up)
-- Optional: Python 3 + `faster-whisper` for captions and transcription
+- Optional: Python 3 + `faster-whisper` for clip transcription
 - A Discord bot token (see the [setup guide](docs/SETUP.md#2-create-the-discord-bot))
 
 ## Quick start
@@ -46,21 +46,18 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 ## Clips and recording (Clips tab)
 - Clip mode keeps the last 5 min; save 30 s to 5 min. Or record everyone for up to 1 hour. Each person is a separate track; the bot posts a notice in the room chat.
 - Editor: mute, solo, volume, noise suppression per person, trim, skip silence; export MP3, WAV, OGG, FLAC, M4A; add to soundboard; post to a text channel; transcribe with speaker names; search transcripts.
-- Transcription can be paused, resumed (also after a restart) or stopped. Model (Tiny to Large v3 Turbo) is picked by admins and applies to live captions too.
+- Transcription can be paused, resumed (also after a restart) or stopped. Model (Tiny to Large v3 Turbo) is picked by admins.
 - Recordings survive a restart: they continue in the same clip once the bot is back in the channel (within 10 min, otherwise what was recorded is saved).
 - Clips are deleted after 7 days unless kept. Optional storage size limit (deletes the oldest unkept).
 - Recording can be turned off per server or per person. Anyone can run `/vl recordme allow:False` to never be recorded; only they can undo it. Only owners have the `record` right until they grant it.
 
-## Captions
-**Captions** tab: Auto (Taglish), English or Tagalog. The bot posts a notice when captions turn on. Transcripts are kept 30 days, searchable, exportable as .txt.
-
 ## Schedules
-**Schedules** tab: once or weekly, in your time zone. Actions: join, leave, TTS, sound, mute, deafen, captions. Owners can set auto-leave after N minutes alone.
+**Schedules** tab: once or weekly, in your time zone. Actions: join, leave, TTS, sound, mute, deafen. Owners can set auto-leave after N minutes alone.
 
 ## Accounts, sharing and permissions
 - Admin: allow new accounts, require approval, approve, disable, delete or promote accounts.
 - Up to 10 bots per account. Bot names must be unique. Tokens are stored encrypted (AES-256-GCM).
-- Bot settings → **Share** as **Controller** (full control), **Listener** (listen and chat), or exact rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, captions, record (never in a preset).
+- Bot settings → **Share** as **Controller** (full control), **Listener** (listen and chat), or exact rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, record (never in a preset).
 - One account controls a bot per server at a time. Others see "In use by NAME (DEVICE) in SERVER / ROOM"; the owner and admins can **Take over**.
 - Account → **Signed-in devices** (sign out one or all others) and **Two-factor login** (any authenticator app, 8 recovery codes). Admins can reset 2FA.
 
@@ -72,8 +69,8 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 
 ## API and webhooks (API tab, owner only)
 - API keys are shown once, can be limited to certain actions, 60 requests/min per key.
-  `POST /api/v1/bots/ID/actions` with `Authorization: Bearer vlk_...` and JSON `{"action":"tts","guild":"SERVER_ID","text":"Hello"}`. Actions: tts, sound (id or name), join, leave, mute, deafen, stop, chat, captions. Status: `GET /api/v1/bots/ID/status`.
-- Webhooks POST `{event, bot, ts, data}` with `X-VoiceLink-Signature: sha256=HMAC(secret, body)`. Events: member.join/leave, bot.join/leave, control.takeover, caption, command, schedule.run. Webhooks may call local addresses (e.g. Home Assistant): only add URLs you trust.
+  `POST /api/v1/bots/ID/actions` with `Authorization: Bearer vlk_...` and JSON `{"action":"tts","guild":"SERVER_ID","text":"Hello"}`. Actions: tts, sound (id or name), join, leave, mute, deafen, stop, chat. Status: `GET /api/v1/bots/ID/status`.
+- Webhooks POST `{event, bot, ts, data}` with `X-VoiceLink-Signature: sha256=HMAC(secret, body)`. Events: member.join/leave, bot.join/leave, control.takeover, command, schedule.run. Webhooks may call local addresses (e.g. Home Assistant): only add URLs you trust.
 
 ## Admin
 - **Audit log**: every action (web, Discord, API, schedules, system) with actor, device and IP, kept 90 days. Owners see the **Log** tab, admins see all. CSV export.
@@ -96,7 +93,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 | TTS text | 500 characters |
 | Clip buffer / recording / clip as sound | 5 min / 1 hour / 120 s |
 | Clip posted to Discord | about 9.5 MB (about 39 min) |
-| Kept for | clips 7 days, captions 30 days, logins 30 days, audit log 90 days |
+| Kept for | clips 7 days, logins 30 days, audit log 90 days |
 | API | 60 requests/min per key |
 
 ## Known limitations
@@ -104,7 +101,6 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 - No password reset: keep a second admin account.
 - Windows: the installer and a real voice call on Windows have not been tested yet. Please report problems as an issue.
 - YouTube playback depends on yt-dlp; when music breaks, update it (re-run the installer).
-- Models bigger than Base are too slow for live captions on a Pi.
 - Hotkeys only work while the panel is focused.
 - A server restart leaves a silent gap in a recording; skip silence shortens gaps to about a second, it doesn't remove them.
 - Not yet tested in a real call: `/vl clip`, `/vl recordme`, Discord sound panel clicks, entrance sounds, real clip upload, clip size limit (see PROJECT.md).

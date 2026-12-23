@@ -127,7 +127,8 @@ class Hub {
         if (m.id == null) { q('UPDATE sound_uses SET last=0 WHERE bot_id=? AND guild_id=? AND kind=?').run(b.id, gid, m.k); b.log(`${by} cleared recent ${m.k === 'custom' ? 'sounds' : 'Discord sounds'}`); }
         else q('UPDATE sound_uses SET last=0 WHERE bot_id=? AND guild_id=? AND kind=? AND ref=?').run(b.id, gid, m.k, str(m.id, 25));
         return; }
-      case 'dsound': { this.used(b.id, gid, 'discord', String(m.id), str(m.name, 40), { src: /^\d{5,25}$/.test(String(m.src)) ? String(m.src) : null, emoji: str(m.emoji, 8), emojiId: /^\d{5,25}$/.test(String(m.emojiId)) ? String(m.emojiId) : null }); need('sound'); ctl(); if (!/^\d{1,25}$/.test(String(m.id))) throw new Error('Bad sound.');
+      case 'dsound': { need('sound'); ctl(); if (!/^\d{1,25}$/.test(String(m.id))) throw new Error('Bad sound.'); // count the play only after the rights check
+        this.used(b.id, gid, 'discord', String(m.id), str(m.name, 40), { src: /^\d{5,25}$/.test(String(m.src)) ? String(m.src) : null, emoji: str(m.emoji, 8), emojiId: /^\d{5,25}$/.test(String(m.emojiId)) ? String(m.emojiId) : null });
         if (m.native === false) { // locked for Discord's soundboard: play the file through the bot like a custom sound
           if (!s.channelId) throw new Error('Join a voice channel first.');
           const file = await require('./boards').discordFile(String(m.id)); ctl(); if (!s.channelId) throw new Error('Join a voice channel first.');
@@ -154,18 +155,14 @@ class Hub {
       case 'follow': { need('follow'); ctl(); s.follow = m.user ? str(m.user, 25) : null; b.log(`${by} ${s.follow ? 'set follow' : 'stopped follow'}`); b.emitRoom(gid); return; }
       case 'permAdd': case 'permDel': {
         if (c.role !== 'owner') throw new Error('Only the bot owner can change access.');
-        const target = str(m.target, 25), list = (Array.isArray(m.access) ? m.access : []).map(String);
-        if (!/^\d{15,22}$/.test(target)) throw new Error('Pick a user.');
-        await (m.a === 'permAdd' ? b.permGrant(gid, target, list, by) : b.permRevoke(gid, target, list, by));
-        return b.permList(gid);
+        const list = (Array.isArray(m.access) ? m.access : []).map(String), targets = [...new Set((Array.isArray(m.targets) ? m.targets : [m.target]).map((t) => str(t, 25)))].slice(0, 50);
+        if (!targets.length || !targets.every((t) => /^\d{15,22}$/.test(t))) throw new Error('Pick at least one person.');
+        const fails = []; // one person failing (left the server) must not block the rest
+        for (const t of targets) { try { await (m.a === 'permAdd' ? b.permGrant(gid, t, list, by) : b.permRevoke(gid, t, list, by)); } catch (e) { fails.push(e.message); } }
+        if (fails.length === targets.length) throw new Error(fails[0]);
+        return { list: b.permList(gid), failed: fails.length, error: fails[0] || null };
       }
       case 'memberSearch': if (c.role !== 'owner') throw new Error('Only the bot owner can change access.'); return b.memberSearch(gid, str(m.q, 40));
-      case 'captions': { need('captions'); ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); if (m.retry) require('./stt').retry(); s.setCaptions({ on: m.on, lang: m.lang }, by); return; }
-      case 'captionList': { need('listen');
-        const qs = str(m.q, 100).trim(), before = Number(m.before) || Date.now() + 1;
-        return q(`SELECT user_id uid,name,text,lang,ts FROM transcripts WHERE bot_id=? AND guild_id=? AND ts<?${qs ? " AND (text LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')" : ''} ORDER BY ts DESC LIMIT 100`)
-          .all(...[b.id, gid, before, ...(qs ? Array(2).fill('%' + qs.replace(/[\\%_]/g, '\\$&') + '%') : [])]).reverse();
-      }
       case 'perms': return b.permList(gid);
       case 'audit': if (c.role !== 'owner') throw new Error('Only the bot owner can view the audit log.'); return audit.query({ botId: b.id, source: str(m.source, 10), text: str(m.q, 100).trim(), before: m.before });
       default: throw new Error('Unknown action.');

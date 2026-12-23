@@ -18,10 +18,15 @@ function h(tag, p, ...kids) {
 }
 const NS = 'http://www.w3.org/2000/svg';
 function ic(n, cls = '') { const s = document.createElementNS(NS, 'svg'); s.setAttribute('class', 'i ' + cls); s.setAttribute('aria-hidden', 'true'); const u = document.createElementNS(NS, 'use'); u.setAttribute('href', '#i-' + n); s.append(u); return s; }
-const img = (src, cls = 'av', alt = '') => /^(https:\/\/(cdn|media)\.discordapp\.(com|net)\/|data:image\/svg\+xml)/.test(src || '') ? h('img', { class: cls, src, alt, referrerpolicy: 'no-referrer' }) : h('div', { class: cls + ' row', style: null }, ic('user', 'sm'));
+const img = (src, cls = 'av', alt = '') => /^(https:\/\/(cdn|media)\.discordapp\.(com|net)\/|data:image\/svg\+xml)/.test(src || '') ? h('img', { class: cls, src, alt, decoding: 'sync', referrerpolicy: 'no-referrer' }) : h('div', { class: cls + ' row', style: null }, ic('user', 'sm'));
 const time = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 function toast(msg, err) { const t = h('div', { class: 'toast' + (err ? ' err' : '') }, msg); $('#toasts').append(t); setTimeout(() => t.remove(), err ? 5000 : 2800); }
 const errT = (e) => toast(e.message || String(e), true);
+// Replace el's children only when the new markup differs from the last one put there. Unchanged parts are not rebuilt, so nothing blinks or loses focus.
+function put(el, kids) {
+  kids = [kids].flat(9).filter((x) => x != null && x !== false); const html = kids.map((k) => (k.nodeType === 1 ? k.outerHTML : String(k.textContent ?? k))).join('');
+  if (el._html === html) return false; el._html = html; el.replaceChildren(...kids); return true;
+}
 
 async function api(path, { method = 'GET', body, form } = {}) {
   const r = await fetch('/api' + path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: form || (body && JSON.stringify(body)) });
@@ -74,15 +79,14 @@ function onWs(m) {
     case 'chat': if (m.m.ch === (S.chatCh || S.room?.channelId) && !S.chat.some((x) => x.id === m.m.id)) { S.chat.push(m.m); if (S.tab === 'chat') appendMsg(m.m, true); } break;
     case 'log': S.logs.push(m.e); if (S.logs.length > 200) S.logs.shift(); if (S.tab === 'log') { if (S.role === 'owner') { clearTimeout(S.audT); S.audT = setTimeout(() => !S.aud.q && !S.aud.source && loadAudit(), 600); } else renderSide(); } break;
     case 'duck': DUCK.g = m.g; DUCK.why = m.why; break;
-    case 'speaking': { if (!S.room) break; const sp = new Set(S.room.speaking); m.on ? sp.add(m.id) : sp.delete(m.id); S.room.speaking = [...sp]; document.querySelectorAll(`[data-uid="${CSS.escape(m.id)}"]`).forEach((e) => e.classList.toggle('speaking', m.on)); break; }
+    case 'speaking': { if (!S.room) break; const sp = new Set(S.room.speaking); m.on ? sp.add(m.id) : sp.delete(m.id); S.room.speaking = [...sp]; paintSpeaking(); break; }
     case 'queue': S.queue = { playing: m.playing, items: m.items, history: m.history || [], music: m.music, vols: m.vols, fx: m.fx }; if (['tts', 'sounds', 'music'].includes(S.tab)) renderQueue(); break;
-    case 'caption': if (!S.capQ) { S.caps.push(m.c); if (S.caps.length > 300) S.caps.shift(); const l = $('#caps'); if (l) { $('#caps .empty')?.remove(); const near = l.scrollHeight - l.scrollTop - l.clientHeight < 80; l.append(capEl(m.c)); if (near) l.scrollTop = l.scrollHeight; } } break;
     case 'sounds': loadSounds(); break;
     case 'clips': clearTimeout(S.clipT); S.clipT = setTimeout(() => { if (S.tab === 'clips' || CLIP_ED) loadClips(); }, 150); break;
     case 'clipErr': toast(m.error, true); break;
     case 'schedules': if (S.tab === 'sched') loadSched(); break;
     case 'rights': S.rights = m.rights; if (!can('listen') && S.listening) setListen(false); onRoom(true); break;
-    case 'perms': if (S.tab === 'access') act('perms').then((p) => { S.perms = p; renderSide(); }).catch(() => {}); break;
+    case 'perms': if (S.tab === 'access') loadPerms(); break;
     case 'revoked': toast('Your access to this bot was removed.', true); S.botId = null; loadBots().then(renderMain); break;
   }
 }
@@ -142,7 +146,7 @@ const audio = {
     this.setTx(open);
     if (open && ws?.readyState === 1 && ws.bufferedAmount < 64e3) { const f = new Uint8Array(1921); f[0] = 2; f.set(new Uint8Array(pcm), 1); ws.send(f); }
   },
-  setTx(on) { if (on === this.tx) return; this.tx = on; $('#micbtn')?.classList.toggle('live', on); navigator.mediaSession?.setMicrophoneActive?.(on); },
+  setTx(on) { if (on === this.tx) return; this.tx = on; $('#micbtn')?.classList.toggle('live', on); paintSpeaking(); navigator.mediaSession?.setMicrophoneActive?.(on); },
 };
 const lockedByOther = () => S.room?.lock && S.room.lock.accountId !== S.me.id;
 const can = (r) => S.role === 'owner' || (S.rights || []).includes(r);
@@ -377,10 +381,9 @@ async function view(botId, guildId, quiet) {
     S.guildId = r.room?.guild.id || null; LS.set('last', { bot: botId, guild: S.guildId });
     if (S.listening) req('listen', { on: true }).catch(() => {});
     S.aud = { rows: [], source: '', q: '', more: false };
-    S.chatFor = undefined; if (!quiet) SSEL = null; if (!quiet || b0 !== S.guildId) { DS = null; TOP = null; REC = null; TCH = null; MEM = null; } else if (S.tab === 'sounds') refreshDS(); S.chatCh = null; S.chatKey = null; S.queue = { playing: r.room?.playing, items: r.room?.queue || [], history: r.room?.history || [], music: r.room?.music, vols: r.room?.vols, fx: r.room?.fx };
+    S.chatFor = undefined; if (!quiet) { SSEL = null; ASEL = null; } if (!quiet || b0 !== S.guildId) { DS = null; TOP = null; REC = null; TCH = null; MEM = null; } else if (S.tab === 'sounds') refreshDS(); S.chatCh = null; S.chatKey = null; S.queue = { playing: r.room?.playing, items: r.room?.queue || [], history: r.room?.history || [], music: r.room?.music, vols: r.room?.vols, fx: r.room?.fx };
     if (!quiet || S.tab === 'sounds') loadSounds();
     if (S.tab === 'access') loadPerms();
-    if (S.tab === 'captions') loadCaps();
     S.clips = { on: false, rec: null, list: [] }; if (S.tab === 'clips') loadClips();
     if (S.tab === 'sched') loadSched();
     if (S.tab === 'integ') loadInteg();
@@ -399,21 +402,21 @@ function onRoom(force) {
 function renderHeader() {
   const hd = $('#hdr'); if (!hd || !S.info) return;
   const i = S.info, st = { online: ['ok', 'Online'], connecting: ['warn', 'Connecting'], error: ['bad', 'Error'], offline: ['', 'Offline'] }[i.status] || ['', i.status];
-  const sel = h('select', { 'aria-label': 'Server', onchange: (e) => { S.guildId = e.target.value; view(S.botId, S.guildId); } },
+  const sel = h('select', { 'aria-label': 'Server', 'data-cur': S.guildId || '', onchange: (e) => { S.guildId = e.target.value; view(S.botId, S.guildId); } },
     S.guilds.length ? S.guilds.map((g) => h('option', { value: g.id, selected: g.id === S.guildId }, g.name + (g.channelId ? ` · in ${g.channelName}` : ''))) : h('option', {}, i.status === 'online' ? 'Bot is in no servers' : 'No servers'));
   sel.disabled = !S.guilds.length;
-  hd.replaceChildren(
+  if (!put(hd, [
     h('button', { class: 'btn icon ghost menubtn', 'aria-label': 'Menu', onclick: () => drawer(true) }, ic('menu')),
     h('div', { class: 'title' }, i.avatar ? img(i.avatar) : h('div', { class: 'av row' }, ic('bot', 'sm')), h('div', { class: 'grow' }, h('div', { class: 'row' }, h('b', { class: 'ell' }, i.name), h('span', { class: 'badge ' + st[0] }, st[1])), h('div', { class: 'small mut ell' }, i.tag || ''))),
     sel, h('div', { class: 'viewers grow', id: 'viewers' }),
-    S.role === 'owner' ? h('button', { class: 'btn icon ghost', title: 'Bot settings', 'aria-label': 'Bot settings', onclick: botSettings }, ic('tune')) : null);
+    S.role === 'owner' ? h('button', { class: 'btn icon ghost', title: 'Bot settings', 'aria-label': 'Bot settings', onclick: botSettings }, ic('tune')) : null])) return;
   renderViewers();
 }
 function renderViewers() {
   const v = $('#viewers'); if (!v) return;
   const seen = new Map();
   for (const x of S.viewers) { const k = x.user + '|' + x.device; const p = seen.get(k) || { ...x, n: 0 }; p.n++; p.listening ||= x.listening; p.talking ||= x.talking; seen.set(k, p); }
-  v.replaceChildren(...[...seen.values()].map((x) => {
+  put(v, [...seen.values()].map((x) => {
     const g = S.guilds.find((g) => g.id === x.guildId);
     return h('span', { class: 'chip' + (x.user === S.me.username ? ' self' : ''), title: `${x.user} · ${x.device}${g ? ' · ' + g.name : ''}` }, ic(x.talking ? 'mic' : x.listening ? 'head' : 'eye', 'sm'), h('span', { class: 'ell' }, `${x.user === S.me.username ? 'You' : x.user} · ${x.device}`));
   }));
@@ -432,9 +435,9 @@ function renderBanners() {
   } else if (r?.lock && r.lock.accountId === S.me.id && S.viewers.filter((v) => v.user === S.me.username && v.guildId === S.guildId).length > 1)
     out.push(h('div', { class: 'banner info' }, ic('screen'), h('span', { class: 'grow' }, 'You are also using this bot on another device.')));
   if (S.role !== 'owner') { const ctlR = ['talk', 'tts', 'sound', 'move', 'self', 'moderate'].filter(can); if (!ctlR.length) out.push(h('div', { class: 'banner info' }, ic('head'), 'You have listen-only access to this bot.')); }
-  b.replaceChildren(...out);
+  put(b, out);
 }
-const TABS = [['room', 'users', 'Room', 'm'], ['channels', 'vol', 'Channels', 'm'], ['chat', 'chat', 'Chat'], ['tts', 'wave', 'TTS'], ['sounds', 'music', 'Sounds'], ['music', 'head', 'Music'], ['captions', 'cc', 'Captions'], ['clips', 'rec', 'Clips'], ['sched', 'clock', 'Schedules'], ['integ', 'plug', 'API'], ['log', 'list', 'Log'], ['access', 'key', 'Access']];
+const TABS = [['room', 'users', 'Room', 'm'], ['channels', 'vol', 'Channels', 'm'], ['chat', 'chat', 'Chat'], ['tts', 'wave', 'TTS'], ['sounds', 'music', 'Sounds'], ['music', 'head', 'Music'], ['clips', 'rec', 'Clips'], ['sched', 'clock', 'Schedules'], ['integ', 'plug', 'API'], ['log', 'list', 'Log'], ['access', 'key', 'Access']];
 function renderTabs() {
   const mk = (mobile) => TABS.filter((t) => mobile || !t[3]).map(([k, i, l]) => {
     const on = mobile ? S.mv === k || (S.mv === 'side' && k === S.tab) : S.tab === k;
@@ -443,7 +446,7 @@ function renderTabs() {
   $('#mtabs')?.replaceChildren(...mk(true)); $('#stabs')?.replaceChildren(...mk(false));
 }
 function setTab(k, mobile) {
-  ARR = null; if (k === 'room' || k === 'channels') S.mv = k; else { S.tab = k; S.mv = 'side'; if (S.tab !== 'chat' && S.chatKey) { act('chatClose').catch(() => {}); S.chatKey = null; } if (k === 'chat') openChat(); if (k === 'sounds') { loadSounds(); refreshDS(); } if (k === 'tts') loadSounds().then(renderQueue); if (k === 'access') loadPerms(); if (k === 'captions') loadCaps(); if (k === 'clips') loadClips(); if (k === 'sched') loadSched(); if (k === 'integ') loadInteg(); }
+  ARR = null; if (k === 'room' || k === 'channels') S.mv = k; else { S.tab = k; S.mv = 'side'; if (S.tab !== 'chat' && S.chatKey) { act('chatClose').catch(() => {}); S.chatKey = null; } if (k === 'chat') openChat(); if (k === 'sounds') { loadSounds(); refreshDS(); } if (k === 'tts') loadSounds().then(renderQueue); if (k === 'access') loadPerms(); if (k === 'clips') loadClips(); if (k === 'sched') loadSched(); if (k === 'integ') loadInteg(); }
   $('#body')?.setAttribute('data-v', S.mv); renderTabs(); renderSide();
 }
 
@@ -451,7 +454,7 @@ function setTab(k, mobile) {
 function renderChannels() {
   const el = $('#chans'); if (!el) return;
   const r = S.room;
-  if (!r) return el.replaceChildren(h('div', { class: 'empty' }, ic('vol'), S.info?.status === 'online' ? 'Invite the bot to a server first.' : 'Bot is not online.'));
+  if (!r) return put(el, h('div', { class: 'empty' }, ic('vol'), S.info?.status === 'online' ? 'Invite the bot to a server first.' : 'Bot is not online.'));
   let cat = null; const out = [];
   for (const c of r.channels) {
     if (c.cat !== cat) { cat = c.cat; out.push(h('div', { class: 'cat' }, cat || 'Channels')); }
@@ -461,7 +464,7 @@ function renderChannels() {
       h('div', { class: 'row' }, ic(c.stage ? 'stage' : 'vol'), h('span', { class: 'grow ell' }, c.name), here ? h('span', { class: 'badge acc' }, 'Here') : null, !c.can ? ic('lock', 'sm') : null, c.members.length ? h('span', { class: 'small mut' }, c.limit ? `${c.members.length}/${c.limit}` : c.members.length) : null),
       c.members.length ? h('div', { class: 'mini' }, c.members.slice(0, 10).map((m) => img(m.avatar, '', m.name))) : null));
   }
-  el.replaceChildren(...out);
+  put(el, out);
 }
 async function joinChannel(c) {
   if (!can('move')) return toast("You don't have permission to move the bot.", true);
@@ -475,10 +478,10 @@ async function joinChannel(c) {
 function renderRoom() {
   const el = $('#room'); if (!el) return;
   const r = S.room, ch = r?.channels.find((c) => c.id === r.channelId);
-  if (!ch) return el.replaceChildren(h('div', { class: 'empty grow' }, ic('vol'), h('h3', {}, 'Not in a voice channel'), h('p', {}, r ? 'Pick a voice channel to join.' : 'Select a server.'), r ? h('button', { class: 'btn pri menubtn', onclick: () => setTab('channels', true) }, 'Choose channel') : null));
+  if (!ch) return put(el, h('div', { class: 'empty grow' }, ic('vol'), h('h3', {}, 'Not in a voice channel'), h('p', {}, r ? 'Pick a voice channel to join.' : 'Select a server.'), r ? h('button', { class: 'btn pri menubtn', onclick: () => setTab('channels', true) }, 'Choose channel') : null));
   const ctl = !lockedByOther();
   const fol = r.follow && r.channels.flatMap((c) => c.members).find((m) => m.id === r.follow);
-  el.replaceChildren(
+  put(el, [
     h('div', { class: 'roomhead' }, ic(ch.stage ? 'stage' : 'vol', 'lg'), h('h2', { class: 'ell' }, ch.name), h('span', { class: 'badge ok' }, 'Connected'), h('span', { class: 'badge' }, `${ch.members.length} in room`),
       r.rejoining ? h('span', { class: 'badge warn' }, 'Reconnecting…') : null,
       r.follow ? h('span', { class: 'badge acc' }, ic('target', 'sm'), `Following ${fol?.name || 'user'}`) : null, r.selfMute ? h('span', { class: 'badge bad' }, 'Bot muted') : null, r.selfDeaf ? h('span', { class: 'badge bad' }, 'Bot deafened') : null,
@@ -488,8 +491,11 @@ function renderRoom() {
         (r.playing || r.queue.length) && (can('tts') || can('sound')) ? { icon: 'stop', label: 'Stop audio', fn: () => act('stop').catch(errT) } : null,
         r.lock ? { icon: 'lock', label: 'Release control', fn: () => act('release').catch(errT) } : null,
         can('move') ? '-' : null, can('move') ? { icon: 'hangup', label: 'Disconnect bot', danger: true, fn: disconnect } : null]) }, ic('more', 'sm'), 'More') : null),
-    h('div', { class: 'members' }, ch.members.map(memberCard)));
+    h('div', { class: 'members' }, ch.members.map(memberCard))]);
+  paintSpeaking();
 }
+// Speaking rings change many times a second: toggled in place, never part of a re-render.
+function paintSpeaking() { const sp = new Set(S.room?.speaking || []); document.querySelectorAll('.mem[data-uid]').forEach((e) => e.classList.toggle('speaking', sp.has(e.dataset.uid) || (e.dataset.uid === 'me' && audio.tx))); }
 function memberCard(m) {
   const r = S.room, ctl = !lockedByOther(), mod = ctl && can('moderate');
   const items = m.me ? [] : [
@@ -502,7 +508,7 @@ function memberCard(m) {
     mod && r.perms.move ? { icon: 'kick', label: 'Disconnect', danger: true, fn: async () => { if (await confirmBox(`Disconnect ${m.name} from voice?`, 'Disconnect')) act('member', { user: m.id, action: 'kick' }).catch(errT); } } : null,
   ];
   const vol = h('input', { type: 'range', min: 0, max: 2, step: 0.05, value: VOL[m.id] ?? 1, 'aria-label': `Volume for ${m.name}`, title: 'Volume', oninput: (e) => { VOL[m.id] = +e.target.value; LS.set('vol', VOL); audio.syncVol(); } });
-  return h('div', { class: 'mem' + (r.speaking.includes(m.id) || (m.me && audio.tx) ? ' speaking' : '') + (LMUTE[m.id] ? ' lmute' : ''), 'data-uid': m.id },
+  return h('div', { class: 'mem' + (LMUTE[m.id] ? ' lmute' : ''), 'data-uid': m.me ? 'me' : m.id },
     items.some(Boolean) ? h('button', { class: 'btn icon sm ghost menu', 'aria-label': `Actions for ${m.name}`, onclick: (e) => pop(e.currentTarget, items) }, ic('more', 'sm')) : null,
     img(m.avatar, 'av', m.name), h('div', { class: 'name ell', title: m.name }, m.name),
     h('div', { class: 'flags' }, m.bot ? h('span', { class: 'badge acc' }, m.me ? 'This bot' : 'BOT') : null,
@@ -526,9 +532,13 @@ const keepFocus = (fn) => { const a = document.activeElement, lbl = a?.getAttrib
 function renderSide() { if (!DRAG) keepFocus(renderSide0); }
 function renderSide0() {
   const el = $('#side'); if (!el) return;
-  const f = { chat: chatPanel, tts: ttsPanel, sounds: soundsPanel, music: musicPanel, captions: capsPanel, clips: clipsPanel, sched: schedPanel, integ: integPanel, log: logPanel, access: accessPanel }[S.tab];
+  const f = { chat: chatPanel, tts: ttsPanel, sounds: soundsPanel, music: musicPanel, clips: clipsPanel, sched: schedPanel, integ: integPanel, log: logPanel, access: accessPanel }[S.tab];
   const y = el.dataset.tab === S.tab ? el.scrollTop : 0; el.dataset.tab = S.tab;
-  el.replaceChildren(...[].concat(f ? f() : []));
+  // Sound cards that did not change are kept as they are (no blink of emojis, no lost hover) when the list refreshes after a play.
+  const keep = new Map(); el.querySelectorAll('.dsgrid > .dscard').forEach((c) => c._h && keep.set(c._h, c));
+  const kids = [].concat(f ? f() : []);
+  for (const k of kids.flat(9)) k?.querySelectorAll?.('.dsgrid > .dscard').forEach((c) => { const x = c.outerHTML, o = keep.get(x); if (o) { keep.delete(x); c.replaceWith(o); } else c._h = x; });
+  el.replaceChildren(...kids);
   if (['tts', 'sounds', 'music'].includes(S.tab)) { renderQueue(); const c = $('.bchips'); if (c) c.scrollLeft = CHX; } // same frame, so nothing collapses
   el.scrollTop = y;
   el.style.padding = S.tab === 'chat' ? '0' : '';
@@ -709,32 +719,43 @@ function ttsPanel() {
     h('div', { id: 'queue' }),
   ].filter(Boolean).concat(setTimeout(renderQueue) && []);
 }
-let MT = null, FT = null;
-// Compact player for the current TTS / soundboard clip.
-function fxPlayer(F, t) {
-  clearInterval(FT); F = F || {}; const fc = (d, x = {}) => act('fx', { do: d, ...x }).catch(errT), mm = (d) => `${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, '0')}`;
-  const vk = t === 'tts' ? 'tts' : 'sfx', v0 = Math.round((S.queue.vols?.[vk] ?? 1) * 100), vl = h('span', { class: 'small mut tnum' }, v0 + '%');
-  const vol = h('input', { type: 'range', min: 0, max: 150, value: v0, 'aria-label': t === 'tts' ? 'TTS volume' : 'Soundboard volume', oninput: (e) => { vl.textContent = e.target.value + '%'; }, onchange: (e) => act('vol', { k: vk, v: e.target.value / 100 }).catch(errT) });
-  const loop = t !== 'tts' ? h('button', { class: 'btn icon sm ghost' + (F.loop ? ' on' : ''), title: F.loop ? 'Repeat: on' : 'Repeat: off', 'aria-label': 'Repeat sound', onclick: () => fc('loop') }, ic('repeat', 'sm')) : h('span', { class: 'sp' });
-  const has = !!F.label, d = F.dur || 0, t0 = Date.now(), cur = h('span', { class: 'small mut tnum' }, '0:00'), tot = h('span', { class: 'small mut tnum' }, d ? mm(d) : '–:––');
-  let drag = false;
-  const bar = h('input', { type: 'range', min: 0, max: d || 1, step: 0.1, value: 0, class: 'grow seek', 'aria-label': 'Seek', disabled: !has || !d,
-    oninput: () => { drag = true; cur.textContent = mm(bar.value); }, onchange: () => { drag = false; fc('seek', { v: +bar.value }); } });
-  const tick = () => { if (drag || !has) return; const p = Math.min(F.pos + (F.paused ? 0 : (Date.now() - t0) / 1000), d || 1e9); bar.value = p; cur.textContent = mm(p); };
-  tick(); if (has) FT = setInterval(() => { if (!bar.isConnected) return clearInterval(FT); tick(); }, 250);
-  const icon = t === 'tts' ? 'wave' : 'music';
-  return h('div', { class: 'player' + (has ? '' : ' idle') },
-    h('div', { class: 'row' }, h('div', { class: 'thumb big art' }, ic(icon)),
-      h('div', { class: 'grow' }, h('div', { class: 'small mut' }, !has ? 'Idle' : F.paused ? 'Paused' : 'Playing in Discord'), h('b', { class: 'ell', style: 'display:block', title: F.label || '' }, F.label || (t === 'tts' ? 'Nothing speaking' : 'No sound playing')))),
+let MT = null;
+const mmss = (d) => `${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, '0')}`;
+const setIc = (svg, n) => svg.querySelector('use').setAttribute('href', '#i-' + n);
+// Compact player for the current TTS / soundboard clip. Built once per kind and updated in place, so its size never changes
+// and the soundboard under it never moves when sounds start, stop or stack up.
+const FXP = {};
+function fxPlayer(F, t) { const k = t === 'tts' ? 'tts' : 'sfx'; const P = (FXP[k] ||= fxMake(k)); P.upd(F || {}); return P.el; }
+function fxMake(k) {
+  const tts = k === 'tts', fc = (d, x = {}) => act('fx', { do: d, ...x }).catch(errT);
+  let F = {}, t0 = 0, drag = false;
+  const vl = h('span', { class: 'small mut tnum' }), vol = h('input', { type: 'range', min: 0, max: 150, 'aria-label': tts ? 'TTS volume' : 'Soundboard volume', oninput: (e) => { vl.textContent = e.target.value + '%'; }, onchange: (e) => act('vol', { k, v: e.target.value / 100 }).catch(errT) });
+  const loop = tts ? h('span', { class: 'sp' }) : h('button', { class: 'btn icon sm ghost', 'aria-label': 'Repeat sound', onclick: () => fc('loop') }, ic('repeat', 'sm'));
+  const cur = h('span', { class: 'small mut tnum' }, '0:00'), tot = h('span', { class: 'small mut tnum' }), state = h('div', { class: 'small mut' }), title = h('b', { class: 'ell', style: 'display:block' });
+  const bar = h('input', { type: 'range', min: 0, step: 0.1, value: 0, class: 'grow seek', 'aria-label': 'Seek', oninput: () => { drag = true; cur.textContent = mmss(bar.value); }, onchange: () => { drag = false; fc('seek', { v: +bar.value }); } });
+  const restart = ib('skip', 'Play again from start', () => fc('restart'), 'flip'), back = h('button', { class: 'btn icon sm ghost', title: 'Back 5 seconds', 'aria-label': 'Back 5 seconds', onclick: () => fc('jump', { v: -5 }) }, '−5');
+  const pause = h('button', { class: 'btn icon pri', onclick: () => fc('pause') }, ic('play')), fwd = h('button', { class: 'btn icon sm ghost', title: 'Forward 5 seconds', 'aria-label': 'Forward 5 seconds', onclick: () => fc('jump', { v: 5 }) }, '+5');
+  const stop = ib('stop', 'Stop', () => { monitorStop(); act('stop').catch(errT); }, 'danger');
+  const many = h('button', { class: 'btn sm ghost', title: 'Sounds playing', onclick: (e) => pop(e.currentTarget, (F.list || []).map((x) => ({ icon: 'stop', label: `Stop ${x.label}`, fn: () => { monitorStop(x.label); act('stopone', { id: x.id }).catch(errT); } }))) }, ic('list', 'sm'), h('span', {}));
+  const el = h('div', { class: 'player fx' },
+    h('div', { class: 'row' }, h('div', { class: 'thumb big art' }, ic(tts ? 'wave' : 'music')), h('div', { class: 'grow' }, state, title)),
     h('div', { class: 'row' }, cur, bar, tot),
-    h('div', { class: 'row ctrls' }, h('span', { class: 'sp' }),
-      ib('skip', 'Play again from start', () => fc('restart'), 'flip', !has),
-      h('button', { class: 'btn icon sm ghost', title: 'Back 5 seconds', 'aria-label': 'Back 5 seconds', disabled: !has || !d, onclick: () => fc('jump', { v: -5 }) }, '−5'),
-      h('button', { class: 'btn icon pri', title: F.paused ? 'Resume' : 'Pause', 'aria-label': F.paused ? 'Resume' : 'Pause', disabled: !has, onclick: () => fc('pause') }, ic(F.paused || !has ? 'play' : 'pause')),
-      h('button', { class: 'btn icon sm ghost', title: 'Forward 5 seconds', 'aria-label': 'Forward 5 seconds', disabled: !has || !d, onclick: () => fc('jump', { v: 5 }) }, '+5'),
-      ib('stop', F.list?.length > 1 ? 'Stop all sounds' : 'Stop', () => { monitorStop(); act('stop').catch(errT); }, 'danger', !has), loop),
-    h('div', { class: 'row' }, t !== 'tts' && F.list?.length > 1 ? h('button', { class: 'btn sm ghost', title: 'Sounds playing', onclick: (e) => pop(e.currentTarget, F.list.map((x) => ({ icon: 'stop', label: `Stop ${x.label}`, fn: () => { monitorStop(x.label); act('stopone', { id: x.id }).catch(errT); } }))) }, ic('list', 'sm'), `${F.list.length} playing`) : null,
-      h('span', { class: 'grow' }), ic('vol', 'sm'), h('div', { style: 'width:130px' }, vol), vl));
+    h('div', { class: 'row ctrls' }, h('span', { class: 'sp' }), restart, back, pause, fwd, stop, loop),
+    h('div', { class: 'row' }, tts ? null : many, h('span', { class: 'grow' }), ic('vol', 'sm'), h('div', { style: 'width:130px' }, vol), vl));
+  const tick = () => { if (drag || !F.label) return; const d = F.dur || 0, p = Math.min(F.pos + (F.paused ? 0 : (Date.now() - t0) / 1000), d || 1e9); bar.value = p; cur.textContent = mmss(p); };
+  setInterval(() => el.isConnected && tick(), 250);
+  const upd = (nf) => {
+    F = nf; t0 = Date.now(); const has = !!F.label, d = F.dur || 0, n = F.list?.length || 0;
+    state.textContent = !has ? 'Idle' : F.paused ? 'Paused' : 'Playing in Discord'; title.textContent = title.title = F.label || (tts ? 'Nothing speaking' : 'No sound playing');
+    el.classList.toggle('idle', !has); bar.max = d || 1; bar.disabled = !has || !d; tot.textContent = d ? mmss(d) : '–:––'; if (!has) { bar.value = 0; cur.textContent = '0:00'; }
+    restart.disabled = pause.disabled = stop.disabled = !has; back.disabled = fwd.disabled = !has || !d;
+    const pl = F.paused || !has; setIc(pause.firstChild, pl ? 'play' : 'pause'); pause.title = pause.ariaLabel = F.paused ? 'Resume' : 'Pause';
+    stop.title = stop.ariaLabel = n > 1 ? 'Stop all sounds' : 'Stop';
+    if (!tts) { loop.classList.toggle('on', !!F.loop); loop.title = F.loop ? 'Repeat: on' : 'Repeat: off'; many.style.visibility = n > 1 ? '' : 'hidden'; many.lastChild.textContent = `${n} playing`; }
+    const v = Math.round((S.queue.vols?.[k] ?? 1) * 100); if (document.activeElement !== vol) { vol.value = v; vl.textContent = v + '%'; }
+    tick();
+  };
+  return { el, upd };
 }
 // Live graph of the music level (1 = full, 0.25 = turned down); samples 10x/s, drawn only while visible
 let ARTEL = null; // reuse the cover image so it does not blink on every update
@@ -892,7 +913,7 @@ async function clearRecent(what, fn) { if (await confirmBox(`Clear all recent ${
 function dsPanel() {
   const ctl = can('sound'), inV = !!S.room?.channelId, dsOk = DS && !DS.err && !DS.blocked;
   if (!DS) loadDS(); if (!TOP) api(`/bots/${S.botId}/topsounds?g=${S.guildId}`).then((l) => { TOP = l; if (S.tab === 'sounds') renderSide(); }).catch(() => { TOP = []; });
-  const dEmo = (x) => x.emojiId ? h('img', { class: 'dsemo', src: `https://cdn.discordapp.com/emojis/${x.emojiId}.webp?size=64`, alt: '' }) : (x.emoji ? h('span', { class: 'dsemo' }, x.emoji) : h('span', { class: 'dsemo' }, ic('vol')));
+  const dEmo = (x) => x.emojiId ? h('img', { class: 'dsemo', decoding: 'sync', src: `https://cdn.discordapp.com/emojis/${x.emojiId}.webp?size=64`, alt: '' }) : (x.emoji ? h('span', { class: 'dsemo' }, x.emoji) : h('span', { class: 'dsemo' }, ic('vol')));
   const cEmo = (x) => h('span', { class: 'dsemo' }, x.emoji || ic('music'));
   const why = (dis) => !ctl ? "You don't have sound permission." : !inV ? 'Join a voice channel first' : dis;
   const refresh = () => setTimeout(() => { const u = `/bots/${S.botId}/topsounds?g=${S.guildId}`, id = S.botId; Promise.all([api(u), api(u + '&order=recent')]).then(([a, b]) => { if (id !== S.botId) return; TOP = a; REC = b; if (S.tab === 'sounds' && ['recent', 'top'].includes(SUB[SUB.snd !== 'dc' ? 'ds' : 'dc'])) renderSide(); }).catch(() => {}); }, 400);
@@ -1002,14 +1023,16 @@ function ytBox() {
 }
 function musicWin() { YTBOX = null; modal('Find music', ytBox()); }
 function musicPanel() { return [h('div', { id: 'mvol', class: 'vols' }), can('sound') ? h('button', { class: 'btn pri', onclick: musicWin }, ic('search', 'sm'), 'Find music') : null, h('div', { id: 'queue', class: 'col' })].filter(Boolean); }
+const VROW = {};
 function volRowEl(k, label) {
-  const v0 = Math.round((S.queue.vols?.[k] ?? 1) * 100), vl = h('span', { class: 'small mut tnum' }, v0 + '%');
-  return h('div', { class: 'row' + (k === 'master' ? ' master' : '') }, ic('vol', 'sm'), h('span', { class: 'small vlab' }, label), h('input', { type: 'range', min: 0, max: 150, value: v0, class: 'grow', 'aria-label': label,
-    oninput: (e) => { vl.textContent = e.target.value + '%'; }, onchange: (e) => act('vol', { k, v: e.target.value / 100 }).catch(errT) }), vl);
+  const R = (VROW[k] ||= (() => { const vl = h('span', { class: 'small mut tnum' }), inp = h('input', { type: 'range', min: 0, max: 150, class: 'grow', 'aria-label': label, oninput: (e) => { vl.textContent = e.target.value + '%'; }, onchange: (e) => act('vol', { k, v: e.target.value / 100 }).catch(errT) });
+    return { inp, vl, el: h('div', { class: 'row' + (k === 'master' ? ' master' : '') }, ic('vol', 'sm'), h('span', { class: 'small vlab' }, label), inp, vl) }; })());
+  const v = Math.round((S.queue.vols?.[k] ?? 1) * 100); if (document.activeElement !== R.inp) { R.inp.value = v; R.vl.textContent = v + '%'; }
+  return R.el;
 }
 function renderQueue() {
   const q = $('#queue'); if (!q) return; const Q = S.queue, t = S.tab, M = Q.music;
-  $('#mvol')?.replaceChildren(volRowEl('master', 'Master volume'));
+  const mv = $('#mvol'), vr = volRowEl('master', 'Master volume'); if (mv && mv.firstChild !== vr) mv.replaceChildren(vr);
   const empty = (x) => h('div', { class: 'empty' }, x);
   const recent = (kind) => { const L = (Q.history || []).map((x, i) => [x, i]).filter(([x]) => x.kind === kind);
     const ok = can(kind === 'tts' ? 'tts' : 'sound');
@@ -1027,7 +1050,7 @@ function renderQueue() {
   }
   const now = fxPlayer(Q.fx, t);
   const opts = [['recent', t === 'tts' ? 'Recent TTS' : 'Recent sounds']];
-  if (t === 'sounds') { q.replaceChildren(now); return; }
+  if (t === 'sounds') { if (q.firstChild !== now || q.childNodes.length > 1) q.replaceChildren(now); return; }
   q.replaceChildren(now, opts.length > 1 ? seg(t, opts) : h('b', {}, 'Recent'), ...recent('tts'));
 }
 async function loadSounds() { const id = S.botId; try { const [s, b] = await Promise.all([api(`/bots/${id}/sounds`), api(`/bots/${id}/boards`)]); if (id !== S.botId) return; S.sounds = s; S.boards = b; if (S.tab === 'sounds') renderSide(); else renderQueue(); } catch {} }
@@ -1074,35 +1097,6 @@ function logPanel() {
   }
   return S.logs.length ? h('div', { class: 'log' }, [...S.logs].reverse().map((e) => h('div', {}, h('time', {}, time(e.ts)), h('span', {}, e.text)))) : h('div', { class: 'empty' }, ic('list'), 'No activity yet.');
 }
-S.caps = []; S.capQ = '';
-async function loadCaps(more) {
-  try {
-    const l = await act('captionList', { q: S.capQ, before: more && S.caps[0]?.ts });
-    S.caps = more ? l.concat(S.caps) : l; S.capMore = l.length === 100;
-    if (S.tab === 'captions') { const box = $('#caps'), keep = more && box ? box.scrollHeight - box.scrollTop : 0; renderSide(); const b = $('#caps'); if (b) b.scrollTop = more ? b.scrollHeight - keep : b.scrollHeight; }
-  } catch {}
-}
-function capEl(c) {
-  const txt = h('div', { class: 'txt' });
-  if (S.capQ) { const parts = c.text.split(new RegExp(`(${S.capQ.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig')); parts.forEach((p, i) => txt.append(i % 2 ? h('mark', {}, p) : p)); } else txt.textContent = c.text;
-  return h('div', { class: 'cap' }, h('div', { class: 'row small' }, h('b', { class: 'ell' }, c.name), h('time', { class: 'mut' }, time(c.ts))), txt);
-}
-function capsPanel() {
-  const r = S.room, cap = r?.captions || { on: false, lang: 'auto' }, stt = r?.stt || {}, ctl = can('captions') && !lockedByOther() && !!r?.channelId;
-  const stMsg = { ready: ['ok', 'Speech-to-text ready'], starting: ['warn', 'Loading speech model… (first time downloads it)'], idle: ['', 'Starts when captions turn on'], error: ['bad', 'Speech-to-text unavailable'], disabled: ['bad', 'Speech-to-text disabled on server (STT=0)'] }[stt.status] || ['', ''];
-  let tmr;
-  const search = h('input', { type: 'search', placeholder: 'Search captions', value: S.capQ, 'aria-label': 'Search captions', oninput: (e) => { clearTimeout(tmr); tmr = setTimeout(() => { S.capQ = e.target.value.trim(); loadCaps(); }, 300); } });
-  return [
-    h('label', { class: 'switch' }, h('span', {}, h('b', {}, 'Live captions'), h('div', { class: 'small mut' }, r?.channelId ? 'Transcribes what people say in the room.' : 'Join a voice channel first.')),
-      h('input', { type: 'checkbox', checked: cap.on, disabled: !ctl, onchange: (e) => act('captions', { on: e.target.checked, lang: cap.lang }).catch((x) => { e.target.checked = !e.target.checked; errT(x); }) })),
-    h('div', { class: 'seg', role: 'group', 'aria-label': 'Caption language' }, [['auto', 'Auto'], ['en', 'English'], ['tl', 'Tagalog']].map(([k, l]) => h('button', { class: cap.lang === k ? 'on' : '', disabled: !ctl, onclick: () => act('captions', { lang: k }).catch(errT) }, l))),
-    cap.on || stt.status === 'error' ? h('div', { class: 'row small' }, h('span', { class: 'dot ' + ({ ok: 'online', warn: 'connecting', bad: 'error' }[stMsg[0]] || '') }), h('span', { class: 'grow ' + (stMsg[0] === 'bad' ? 'bad' : 'mut') }, stMsg[1] + (stt.error ? `: ${stt.error.slice(0, 120)}` : '')),
-      stt.status === 'error' && ctl ? h('button', { class: 'btn sm', onclick: () => act('captions', { on: true, retry: true }).catch(errT) }, 'Retry') : null) : null,
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, search), h('a', { class: 'btn icon', title: 'Export today (.txt)', 'aria-label': 'Export captions', href: `/api/bots/${S.botId}/transcript?guild=${S.guildId}&days=1`, download: '' }, ic('download'))),
-    h('div', { class: 'caps', id: 'caps' }, S.capMore ? h('button', { class: 'btn sm', onclick: () => loadCaps(true) }, 'Load older') : null,
-      S.caps.length ? S.caps.map(capEl) : h('div', { class: 'empty' }, ic('cc'), S.capQ ? 'No matches.' : 'No captions yet.')),
-  ];
-}
 // ---------- clips: multitrack recording and editor ----------
 S.clips = { on: false, rec: null, list: [] };
 let CLIP_ED = null; // refreshes the open editor
@@ -1125,7 +1119,7 @@ const trToggle = async (id) => { try { if (!TRO.delete(id)) await trLoad(id); se
 function modelSel() {
   const T = S.clips.stt; if (!T) return null; const adm = S.me.role === 'admin';
   const hint = { tiny: 'fastest, least accurate', base: 'fast', small: 'better, slower', medium: 'much better, very slow', 'large-v3-turbo': 'best, very slow' };
-  const s = h('select', { 'aria-label': 'Transcription model', disabled: !adm, title: adm ? 'Used for clips and live captions' : 'Only admins can change the model', onchange: async () => {
+  const s = h('select', { 'aria-label': 'Transcription model', disabled: !adm, title: adm ? 'Used for clip transcripts' : 'Only admins can change the model', onchange: async () => {
     try { await api('/stt/model', { method: 'PUT', body: { model: s.value } }); S.clips.stt.model = s.value; toast(`Model changed. The first use downloads about ${T.models.find((m) => m.id === s.value).size}.`); } catch (e) { errT(e); s.value = S.clips.stt.model; } } },
     T.models.map((m) => h('option', { value: m.id }, `${m.name}: ${hint[m.id]}`)), T.models.some((m) => m.id === T.model) ? null : h('option', { value: T.model }, T.model));
   s.value = T.model; return s;
@@ -1266,7 +1260,7 @@ async function loadSched() { if (!can('schedule')) return; try { S.sched = await
 const fmtWhen = (ts) => new Date(ts).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 function actLabel(x) {
   const p = x.params, ch = S.room?.channels.find((c) => c.id === p.channel)?.name;
-  return { join: `Join ${ch || 'channel'}`, leave: 'Leave voice', tts: `Say "${(p.text || '').slice(0, 40)}"`, sound: `Play ${S.sounds.find((z) => z.id === p.id)?.name || 'sound'}`, mute: p.on ? 'Mute bot' : 'Unmute bot', deafen: p.on ? 'Deafen bot' : 'Undeafen bot', captions: p.on ? 'Captions on' : 'Captions off' }[x.action];
+  return { join: `Join ${ch || 'channel'}`, leave: 'Leave voice', tts: `Say "${(p.text || '').slice(0, 40)}"`, sound: `Play ${S.sounds.find((z) => z.id === p.id)?.name || 'sound'}`, mute: p.on ? 'Mute bot' : 'Unmute bot', deafen: p.on ? 'Deafen bot' : 'Undeafen bot' }[x.action] || x.action;
 }
 function schedPanel() {
   if (!can('schedule')) return h('div', { class: 'empty' }, ic('lock'), "You don't have permission to manage schedules.");
@@ -1298,12 +1292,12 @@ function schedModal() {
     st.action === 'join' ? h('label', { class: 'f' }, 'Channel', h('select', { onchange: (e) => { st.params.channel = e.target.value; } }, chans.map((c, i) => { if (!st.params.channel && !i) st.params.channel = c.id; return h('option', { value: c.id, selected: c.id === st.params.channel }, c.name); }))) : null,
     st.action === 'tts' ? h('div', { class: 'col' }, h('textarea', { maxlength: 500, placeholder: 'Text to say', value: st.params.text || '', oninput: (e) => { st.params.text = e.target.value; } }), h('div', { class: 'seg' }, [['auto', 'Auto'], ['en', 'English'], ['tl', 'Tagalog'], ['taglish', 'Taglish']].map(([k, l]) => h('button', { class: st.params.lang === k ? 'on' : '', onclick: () => { st.params.lang = k; drawP(); } }, l)))) : null,
     st.action === 'sound' ? (S.sounds.length ? h('label', { class: 'f' }, 'Sound', h('select', { onchange: (e) => { st.params.id = +e.target.value; } }, S.sounds.map((z, i) => { if (!st.params.id && !i) st.params.id = z.id; return h('option', { value: z.id, selected: z.id === st.params.id }, z.name); }))) : h('p', { class: 'small mut' }, 'Upload a sound first.')) : null,
-    st.action === 'mute' ? onoff('on', 'Mute', 'Unmute') : st.action === 'deafen' ? onoff('on', 'Deafen', 'Undeafen') : st.action === 'captions' ? onoff('on', 'Turn on', 'Turn off') : null);
+    st.action === 'mute' ? onoff('on', 'Mute', 'Unmute') : st.action === 'deafen' ? onoff('on', 'Deafen', 'Undeafen') : null);
   drawWhen(); drawP(); if (!S.sounds.length) loadSounds();
   const close = modal('New schedule', h('div', { class: 'col' }, h('label', { class: 'f' }, 'Name', name),
     h('div', { class: 'seg' }, [['weekly', 'Repeat weekly'], ['once', 'Once']].map(([k, l]) => h('button', { class: st.kind === k ? 'on' : '', onclick: (e) => { st.kind = k; e.currentTarget.parentNode.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget)); drawWhen(); } }, l))),
     whenBox, h('p', { class: 'small mut' }, `Time zone: ${TZ}`),
-    h('label', { class: 'f' }, 'Action', h('select', { onchange: (e) => { st.action = e.target.value; drawP(); } }, [['join', 'Join channel'], ['leave', 'Leave voice'], ['tts', 'Say text (TTS)'], ['sound', 'Play sound'], ['mute', 'Mute / unmute bot'], ['deafen', 'Deafen / undeafen bot'], ['captions', 'Captions on / off']].map(([v, l]) => h('option', { value: v }, l)))),
+    h('label', { class: 'f' }, 'Action', h('select', { onchange: (e) => { st.action = e.target.value; drawP(); } }, [['join', 'Join channel'], ['leave', 'Leave voice'], ['tts', 'Say text (TTS)'], ['sound', 'Play sound'], ['mute', 'Mute / unmute bot'], ['deafen', 'Deafen / undeafen bot']].map(([v, l]) => h('option', { value: v }, l)))),
     pBox, err),
     [h('button', { class: 'btn', onclick: () => close() }, 'Cancel'), h('button', { class: 'btn pri', onclick: async (e) => {
       err.textContent = ''; e.currentTarget.disabled = true; const btn = e.currentTarget;
@@ -1312,7 +1306,7 @@ function schedModal() {
     } }, 'Save')]);
 }
 S.integ = null;
-const SCOPE_L = { chat: 'Room chat', tts: 'TTS', sound: 'Soundboard', move: 'Join / leave', self: 'Mute / deafen bot', captions: 'Captions' };
+const SCOPE_L = { chat: 'Room chat', tts: 'TTS', sound: 'Soundboard', move: 'Join / leave', self: 'Mute / deafen bot' };
 async function loadInteg() { if (S.role !== 'owner') return; try { S.integ = await api(`/bots/${S.botId}/integrations`); if (S.tab === 'integ') renderSide(); } catch (e) { errT(e); } }
 const copyBtn = (text) => h('button', { class: 'btn icon sm', 'aria-label': 'Copy', title: 'Copy', onclick: () => navigator.clipboard.writeText(text).then(() => toast('Copied')).catch(() => toast('Copy failed', true)) }, ic('copy', 'sm'));
 function secretModal(title, label, value, extra) {
@@ -1351,8 +1345,8 @@ function hookModal() {
   const close = modal('Add webhook', h('div', { class: 'col' }, h('label', { class: 'f' }, 'URL', url), h('b', {}, 'Events'), checks(S.integ.events, {}, sel)),
     [h('button', { class: 'btn', onclick: () => close() }, 'Cancel'), h('button', { class: 'btn pri', onclick: () => api(`/bots/${S.botId}/hooks`, { method: 'POST', body: { url: url.value.trim(), events: [...sel] } }).then((r) => { close(); loadInteg(); secretModal('Webhook added', 'Signing secret', r.secret); }).catch(errT) }, 'Add')]);
 }
-const RIGHT_L = { listen: 'Listen', chat: 'Room chat', talk: 'Talk (mic)', tts: 'TTS', sound: 'Soundboard', move: 'Join / move / leave', self: 'Mute, deafen, nickname', moderate: 'Moderate members', follow: 'Follow users', schedule: 'Schedules', captions: 'Captions', record: 'Record & clips' };
-const RIGHT_D = { listen: 'Hear the voice room', chat: 'Read and send room chat', talk: 'Speak through the bot', tts: 'Send text-to-speech', sound: 'Play and upload sounds', move: 'Control where the bot is', self: 'Bot mute, deafen and nickname', moderate: 'Server mute, move, disconnect people', follow: 'Make the bot follow someone', schedule: 'Create and run schedules', captions: 'Turn live captions on or off', record: 'Record everyone, edit, download and delete clips' };
+const RIGHT_L = { listen: 'Listen', chat: 'Room chat', talk: 'Talk (mic)', tts: 'TTS', sound: 'Soundboard', move: 'Join / move / leave', self: 'Mute, deafen, nickname', moderate: 'Moderate members', follow: 'Follow users', schedule: 'Schedules', record: 'Record & clips' };
+const RIGHT_D = { listen: 'Hear the voice room', chat: 'Read and send room chat', talk: 'Speak through the bot', tts: 'Send text-to-speech', sound: 'Play and upload sounds', move: 'Control where the bot is', self: 'Bot mute, deafen and nickname', moderate: 'Server mute, move, disconnect people', follow: 'Make the bot follow someone', schedule: 'Create and run schedules', record: 'Record everyone, edit, download and delete clips' };
 const ACC = { // permission -> icon, name, what it allows
   commands: ['list', 'Commands', 'All /vl commands: join, leave, TTS, music, stop and more.'],
   sounds: ['music', 'Custom sounds', 'Play your custom soundboards from the private panel in Discord.'],
@@ -1368,34 +1362,52 @@ const VL_CMDS = [
 async function loadPerms() { try { S.perms = await act('perms'); if (S.tab === 'access') renderSide(); } catch {} }
 const whoRow = (u, end, tag = 'div', p = {}) => h(tag, { class: 'who', ...p }, u.avatar ? h('img', { class: 'av', src: u.avatar, alt: '' }) : h('div', { class: 'av row' }, ic('user', 'sm')),
   h('div', { class: 'grow' }, h('div', { class: 'ell' }, u.name || u.username || 'Unknown user'), h('div', { class: 'small mut ell' }, u.username ? '@' + u.username : u.id)), end);
+// Give one or more permissions to one or more people at once.
 function grantModal(pre) {
-  let user = null, t, seq = 0, close;
-  const on = new Set(pre ? [pre] : []), res = h('div', { class: 'acclist' }), err = h('p', { class: 'small bad hide', role: 'alert' });
+  let t, seq = 0, close; const who = new Map(); // id -> person
+  const on = new Set(pre ? [pre] : []), res = h('div', { class: 'acclist' }), picked = h('div', { class: 'pchips' }), err = h('p', { class: 'small bad hide', role: 'alert' });
   const show = (...x) => res.replaceChildren(...x), note = (x) => show(h('p', { class: 'small mut' }, x));
   const save = h('button', { class: 'btn pri', disabled: true, onclick: () => { save.disabled = true; err.classList.add('hide');
-    act('permAdd', { target: user.id, access: [...on] }).then((p) => { S.perms = p; close(); renderSide(); toast('Access given'); }).catch((e) => { err.textContent = e.message; err.classList.remove('hide'); check(); }); } }, ic('check', 'sm'), 'Give access');
-  const check = () => { save.disabled = !user || !on.size; };
-  const pick = (u) => { user = u; inp.classList.add('hide'); show(whoRow(u, h('button', { class: 'btn sm', onclick: () => { user = null; inp.value = ''; inp.classList.remove('hide'); show(); check(); inp.focus(); } }, 'Change'))); check(); };
-  const find = () => { const v = inp.value.trim(), n = ++seq; clearTimeout(t); if (!v) return show();
-    t = setTimeout(() => act('memberSearch', { q: v }).then((l) => { if (n !== seq || user) return; l.length ? show(...l.map((u) => whoRow(u, null, 'button', { onclick: () => pick(u) }))) : note('No one found in this server.'); }).catch((e) => { if (n === seq && !user) note(e.message); }), 300); };
-  const inp = h('input', { type: 'search', placeholder: 'Name, username or user ID', 'aria-label': 'Find a user', oninput: find });
-  close = modal('Give access', h('div', { class: 'col' }, h('b', {}, 'Who'), inp, res, h('b', {}, 'What they can use'),
+    act('permAdd', { targets: [...who.keys()], access: [...on] }).then((r) => { S.perms = r.list; close(); renderSide(); toast(r.failed ? `Access given. ${r.failed} could not be added: ${r.error}` : `Access given to ${who.size} ${who.size === 1 ? 'person' : 'people'}`, !!r.failed); })
+      .catch((e) => { err.textContent = e.message; err.classList.remove('hide'); check(); }); } }, ic('check', 'sm'), 'Give access');
+  const check = () => { save.disabled = !who.size || !on.size; save.lastChild.textContent = who.size > 1 ? `Give access to ${who.size}` : 'Give access'; };
+  const drawPicked = () => { picked.replaceChildren(...[...who.values()].map((u) => h('span', { class: 'chip' }, h('span', { class: 'ell' }, u.name || u.username || u.id), h('button', { class: 'btn icon sm ghost', 'aria-label': `Remove ${u.name || u.id}`, onclick: () => { who.delete(u.id); drawPicked(); find(true); } }, ic('x', 'sm'))))); check(); };
+  let last = [];
+  const list = () => last.length ? show(...last.map((u) => whoRow(u, h('input', { type: 'checkbox', checked: who.has(u.id), tabindex: -1, 'aria-hidden': 'true' }), 'button', { 'aria-pressed': String(who.has(u.id)), onclick: () => { who.has(u.id) ? who.delete(u.id) : who.set(u.id, u); drawPicked(); list(); } }))) : note('No one found in this server.');
+  const find = (redraw) => { if (redraw === true) return last.length && list(); const v = inp.value.trim(), n = ++seq; clearTimeout(t); if (!v) { last = []; return show(); }
+    t = setTimeout(() => act('memberSearch', { q: v }).then((l) => { if (n !== seq) return; last = l; list(); }).catch((e) => { if (n === seq) note(e.message); }), 300); };
+  const inp = h('input', { type: 'search', placeholder: 'Name, username or user ID', 'aria-label': 'Find people', oninput: find });
+  close = modal('Give access', h('div', { class: 'col' }, h('b', {}, 'Who'), h('p', { class: 'small mut' }, 'Search and tick as many people as you like.'), inp, res, picked, h('b', {}, 'What they can use'),
     Object.entries(ACC).map(([k, [, l, d]]) => h('label', { class: 'switch' }, h('span', {}, l, h('div', { class: 'small mut' }, d)), h('input', { type: 'checkbox', checked: on.has(k), onchange: (e) => { e.target.checked ? on.add(k) : on.delete(k); check(); } }))), err), [save]);
   setTimeout(() => inp.focus(), 40);
 }
+let ASEL = null; // Access tab select mode: Set of "perm:userId"
 function accessPanel() {
   if (!S.guildId) return h('div', { class: 'empty' }, 'Select a server.');
-  const own = S.role === 'owner', L = Array.isArray(S.perms) ? S.perms : [];
-  const drop = async (u, k) => { if (await confirmBox(`Remove "${ACC[k][1]}" from ${u.name || u.id}?`, 'Remove')) act('permDel', { target: u.id, access: [k] }).then((p) => { S.perms = p; renderSide(); toast('Access removed'); }).catch(errT); };
+  const own = S.role === 'owner', L = Array.isArray(S.perms) ? S.perms : [], all = L.flatMap(({ key, users }) => users.map((u) => key + ':' + u.id));
+  if (ASEL) for (const x of [...ASEL]) if (!all.includes(x)) ASEL.delete(x);
+  const run = async (pairs, text) => { // pairs: [perm, userId]; grouped per permission so each is one request
+    if (!(await confirmBox(text, 'Remove'))) return; const by = new Map(); for (const [k, id] of pairs) (by.get(k) || by.set(k, []).get(k)).push(id);
+    try { let r; for (const [k, ids] of by) r = await act('permDel', { targets: ids, access: [k] }); S.perms = r.list; ASEL = null; renderSide(); toast(pairs.length > 1 ? `${pairs.length} removed` : 'Access removed'); } catch (e) { errT(e); }
+  };
+  const drop = (u, k) => run([[k, u.id]], `Remove "${ACC[k][1]}" from ${u.name || u.id}?`);
+  const tog = (x) => { ASEL.has(x) ? ASEL.delete(x) : ASEL.add(x); renderSide(); };
   return [
-    h('div', { class: 'col' }, h('b', {}, `Access in ${S.room?.guild.name || 'this server'}`), h('p', { class: 'small mut' }, 'Choose who can use this bot from Discord, one permission at a time. The bot owner and members with Manage Server always have full access.')),
+    h('div', { class: 'col' }, h('b', {}, `Access in ${S.room?.guild.name || 'this server'}`), h('p', { class: 'small mut' }, 'Choose who can use this bot from Discord. The bot owner and members with Manage Server always have full access.')),
     h('div', { class: 'row accbtns' }, own ? h('button', { class: 'btn pri', onclick: () => grantModal() }, ic('plus', 'sm'), 'Give access') : null,
-      h('button', { class: 'btn', onclick: () => modal('Discord commands', h('div', { class: 'col' }, VL_CMDS.map(([t, l]) => h('div', { class: 'sec' }, h('b', {}, t), l.map(([c, d]) => h('div', { class: 'cmdrow' }, h('code', {}, '/vl ' + c), h('span', { class: 'small mut' }, d))))))) }, ic('list', 'sm'), 'Discord commands')),
+      own && all.length ? h('button', { class: 'btn' + (ASEL ? ' pri' : ''), 'aria-pressed': String(!!ASEL), onclick: () => { ASEL = ASEL ? null : new Set(); renderSide(); } }, ic('check', 'sm'), ASEL ? 'Cancel' : 'Select') : null,
+      h('button', { class: 'btn', onclick: () => modal('Discord commands', h('div', { class: 'col' }, VL_CMDS.map(([t, l]) => h('div', { class: 'sec' }, h('b', {}, t), l.map(([c, d]) => h('div', { class: 'cmdrow' }, h('code', {}, '/vl ' + c), h('span', { class: 'small mut' }, d))))))) }, ic('list', 'sm'), 'Commands')),
+    ASEL ? h('div', { class: 'row selbar' }, h('button', { class: 'btn sm', onclick: () => { const every = all.every((x) => ASEL.has(x)); ASEL = new Set(every ? [] : all); renderSide(); } }, all.every((x) => ASEL.has(x)) ? 'Select none' : 'Select all'),
+      h('span', { class: 'grow small mut' }, `${ASEL.size} selected`),
+      h('button', { class: 'btn sm danger fill', disabled: !ASEL.size, onclick: () => run([...ASEL].map((x) => x.split(':')), `Remove ${ASEL.size} access ${ASEL.size === 1 ? 'entry' : 'entries'}?`) }, ic('trash', 'sm'), 'Remove')) : null,
     L.map(({ key: k, users }) => h('section', { class: 'accbox', 'aria-label': ACC[k][1] },
       h('div', { class: 'row' }, h('span', { class: 'accic' }, ic(ACC[k][0], 'sm')), h('b', { class: 'grow' }, ACC[k][1]), h('span', { class: 'badge' }, users.length === 1 ? '1 person' : `${users.length} people`),
-        own ? h('button', { class: 'btn icon sm ghost', title: `Give someone ${ACC[k][1]}`, 'aria-label': `Give someone ${ACC[k][1]}`, onclick: () => grantModal(k) }, ic('plus', 'sm')) : null),
+        ASEL && users.length ? h('button', { class: 'btn sm ghost', onclick: () => { const ks = users.map((u) => k + ':' + u.id), every = ks.every((x) => ASEL.has(x)); ks.forEach((x) => (every ? ASEL.delete(x) : ASEL.add(x))); renderSide(); } }, 'All') : null,
+        own && !ASEL ? h('button', { class: 'btn icon sm ghost', title: `Give someone ${ACC[k][1]}`, 'aria-label': `Give someone ${ACC[k][1]}`, onclick: () => grantModal(k) }, ic('plus', 'sm')) : null),
       h('p', { class: 'small mut' }, ACC[k][2]),
-      users.length ? h('div', { class: 'acclist' }, users.map((u) => whoRow(u, own ? h('button', { class: 'btn icon sm ghost', title: 'Remove', 'aria-label': `Remove ${ACC[k][1]} from ${u.name || u.id}`, onclick: () => drop(u, k) }, ic('trash', 'sm')) : null))) : h('p', { class: 'small mut accnone' }, 'Nobody added yet.'))),
+      users.length ? h('div', { class: 'acclist' }, users.map((u) => { const x = k + ':' + u.id;
+        return ASEL ? whoRow(u, h('input', { type: 'checkbox', checked: ASEL.has(x), tabindex: -1, 'aria-hidden': 'true' }), 'button', { 'aria-pressed': String(ASEL.has(x)), onclick: () => tog(x) })
+          : whoRow(u, own ? h('button', { class: 'btn icon sm ghost', title: 'Remove', 'aria-label': `Remove ${ACC[k][1]} from ${u.name || u.id}`, onclick: () => drop(u, k) }, ic('trash', 'sm')) : null); })) : h('p', { class: 'small mut accnone' }, 'Nobody added yet.'))),
   ];
 }
 
@@ -1405,7 +1417,7 @@ function renderDock() {
   const r = S.room, inCh = !!r?.channelId, ctl = !lockedByOther(), mic = !!audio.stream;
   const recOn = !!rec.mr;
   const tb = ({ cls = '', ...p }, icn, label) => h('button', { class: 'tbtn ' + cls, ...p, 'aria-label': p.title || label }, ic(icn), h('span', {}, label));
-  d.replaceChildren(
+  put(d, [
     h('div', { class: 'grp' }, tb({ cls: S.listening ? 'on' : '', title: S.listening ? 'Stop listening' : 'Listen to the room', 'aria-pressed': String(S.listening), disabled: !can('listen'), onclick: () => setListen(!S.listening) }, S.listening ? 'head' : 'head-off', 'Listen'),
       h('div', { class: 'col lbl', style: null }, h('input', { class: 'vol', type: 'range', min: 0, max: 2, step: 0.05, value: A.outVol, 'aria-label': 'Output volume', oninput: (e) => { A.outVol = +e.target.value; saveA(); if (audio.out) audio.out.gain.value = A.outVol; } }), h('div', { class: 'meter' }, h('i', { id: 'outm' })))),
     h('div', { class: 'grp' }, tb({ id: 'micbtn', cls: 'mic ' + (mic ? (audio.tx ? 'on live' : 'on') : ''), title: mic ? 'Turn mic off' : 'Turn mic on', 'aria-pressed': String(mic), disabled: !can('talk') || (!mic && lockedByOther()), onclick: toggleMic }, mic ? 'mic' : 'mic-off', mic ? (A.mode === 'ptt' ? `PTT (${A.pttKey.replace('Key', '')})` : 'Mic on') : 'Mic'),
@@ -1417,7 +1429,7 @@ function renderDock() {
       tb({ cls: r?.selfDeaf ? 'red' : '', title: r?.selfDeaf ? 'Undeafen bot' : 'Deafen bot', 'aria-pressed': String(!!r?.selfDeaf), disabled: !inCh || !ctl || !can('self'), onclick: () => act('self', { deaf: !r.selfDeaf }).catch(errT) }, r?.selfDeaf ? 'head-off' : 'head', 'Deafen'),
       tb({ cls: recOn ? 'red' : '', title: recOn ? 'Stop recording' : 'Record what you hear', onclick: () => toggleRec().catch(errT) }, recOn ? 'stop' : 'rec', recOn ? 'Stop' : 'Record'),
       tb({ title: 'Audio settings', onclick: audioModal }, 'tune', 'Audio'),
-      tb({ cls: 'red', title: 'Disconnect bot', disabled: !inCh || !ctl || !can('move'), onclick: disconnect }, 'hangup', 'Leave')));
+      tb({ cls: 'red', title: 'Disconnect bot', disabled: !inCh || !ctl || !can('move'), onclick: disconnect }, 'hangup', 'Leave'))]);
   if (mic || S.listening) meterLoop();
 }
 

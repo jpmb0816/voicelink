@@ -7,7 +7,7 @@ From nothing to a working bot in a Discord voice room: create the Discord bot, i
 ---
 
 ## 1. What you need
-- A computer that stays on while the bot is used: Raspberry Pi 4/5, a Linux PC or server, or a Windows 10/11 PC. 2 GB RAM is enough; 4 GB+ if you want captions.
+- A computer that stays on while the bot is used: Raspberry Pi 4/5, a Linux PC or server, or a Windows 10/11 PC. 2 GB RAM is enough; 4 GB+ if you want clip transcription.
 - A Discord account, and a server where you have **Manage Server** (to add the bot).
 - Internet access from that computer.
 
@@ -18,7 +18,7 @@ VoiceLink installs these for you (or you install them by hand):
 | Node.js | Runs VoiceLink | 22.9 or newer |
 | ffmpeg | Audio mixing, clips, exports | any recent |
 | yt-dlp | YouTube music | latest (update it often) |
-| Python 3 + faster-whisper | Captions and transcription | optional |
+| Python 3 + faster-whisper | Clip transcription | optional |
 
 ---
 
@@ -89,7 +89,7 @@ For Windows 10 (21H2 or newer) and Windows 11. Needs **winget** (built in; if mi
    cd C:\VoiceLink
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   Add `-Captions` to also install Python and faster-whisper, `-Port 4000` for another port, or `-NoService` to skip the background task.
+   Add `-Captions` to also install Python and faster-whisper (clip transcription), `-Port 4000` for another port, or `-NoService` to skip the background task.
 
 It installs Node.js LTS, ffmpeg and yt-dlp with winget, installs the npm packages, makes the HTTPS certificate and `.env`, opens the port in Windows Firewall for **Private** networks only, and creates a scheduled task **VoiceLink** that starts with Windows (even before you sign in) and restarts if it stops. It ends with the address to open.
 
@@ -131,11 +131,11 @@ Try it without Discord: `npm run demo` starts with fake servers and members (sig
 ---
 
 ## 6. Optional extras
-**Captions and transcription** (speech-to-text, runs on your computer):
+**Clip transcription** (speech-to-text, runs on your computer):
 ```bash
 pip install faster-whisper          # Linux; on Raspberry Pi OS: pip install --break-system-packages faster-whisper, or use a venv and set PYTHON
 ```
-On Windows, re-run `install.ps1 -Captions`. The model downloads on first use. Pick it in the **Clips** tab (admin): Tiny or Base for live captions on a Pi; bigger models are more accurate but slower.
+On Windows, re-run `install.ps1 -Captions`. The model downloads on first use. Pick it in the **Clips** tab (admin): Tiny or Base are fast on a Pi; bigger models are more accurate but slower.
 
 **Freesound search** (free sound effects): get a key at https://freesound.org/apiv2/apply, add `FREESOUND_KEY=...` to `.env`, restart. Then **Sounds → Find online → Freesound**.
 
@@ -214,6 +214,6 @@ Run only one copy at a time: if the service or task is running, `npm start` fail
 | `/vl` commands missing | Wait about a minute, restart Discord. Make sure the bot was invited with the link from **Bot settings** |
 | YouTube search or play fails | Update yt-dlp, restart |
 | No sound at all | Check ffmpeg is installed (`ffmpeg -version`); on Windows set `FFMPEG=` in `.env` to its full path |
-| Captions show an error ("Cannot start Python" or a missing `faster_whisper`) | Install faster-whisper for the same Python VoiceLink uses, or set `PYTHON=` in `.env` to that Python |
+| Transcription shows an error ("Cannot start Python" or a missing `faster_whisper`) | Install faster-whisper for the same Python VoiceLink uses, or set `PYTHON=` in `.env` to that Python |
 | Token leaked | Portal → Bot → **Reset Token** right away, then paste the new one in VoiceLink |
 | Forgot your password | There is no password reset. Sign in on a device that is still signed in and change it under **Account**. Tip: make a second admin account as a spare |

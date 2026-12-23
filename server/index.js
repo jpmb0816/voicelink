@@ -36,7 +36,7 @@ app.use((req, res, next) => {
   if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
-app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', maxAge: '1h' }));
+app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', maxAge: 0 } /* always revalidate (ETag), so a fix reaches every browser on the next load */));
 app.use('/api/v1', integ.v1(hub));
 app.use('/api', express.json({ limit: '32kb' }), (req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -333,7 +333,7 @@ app.post('/api/bots/:id/schedules', need, botAccess('schedule'), wrap((req, res)
   const gid = String(req.body?.guild || ''); if (!req.bot.hasGuild(gid)) throw fail('Bot is not in that server.');
   if (q('SELECT COUNT(*) n FROM schedules WHERE bot_id=?').get(req.bot.id).n >= 50) throw fail('Limit is 50 schedules per bot.');
   const s = sched.clean({ ...req.body, guild: gid }, req.bot);
-  const needR = { join: 'move', leave: 'move', tts: 'tts', sound: 'sound', mute: 'self', deafen: 'self', captions: 'captions' }[s.action];
+  const needR = { join: 'move', leave: 'move', tts: 'tts', sound: 'sound', mute: 'self', deafen: 'self' }[s.action];
   if (!hub.rights(req.acct, req.bot.id).has(needR)) throw fail(`You need the "${needR}" permission for this action.`, 403);
   q('INSERT INTO schedules(bot_id,guild_id,name,kind,at,days,time,tz,action,params,enabled,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,1,?)').run(req.bot.id, gid, s.name, s.kind, s.at, s.days, s.time, s.tz, s.action, JSON.stringify(s.params), req.acct.id);
   req.bot.log(`${req.acct.username} created schedule "${s.name}"`); res.json({ ok: true });
@@ -361,13 +361,6 @@ const auditOut = (req, res, rows) => { if (req.query.format !== 'csv') return re
 app.get('/api/bots/:id/audit', need, botAccess('owner'), (req, res) => auditOut(req, res, auditQ(req, req.bot.id)));
 app.get('/api/admin/audit', need, admin, (req, res) => auditOut(req, res, auditQ(req, Number(req.query.bot) || null)));
 
-// ---- captions export ----
-app.get('/api/bots/:id/transcript', need, botAccess('listen'), (req, res) => {
-  const gid = String(req.query.guild || '').slice(0, 25), day = Date.now() - 864e5 * Math.min(30, Math.max(1, Number(req.query.days) || 1));
-  const rows = q('SELECT name,text,ts FROM transcripts WHERE bot_id=? AND guild_id=? AND ts>=? ORDER BY ts').all(req.bot.id, gid, day);
-  res.set({ 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="captions-${new Date().toISOString().slice(0, 10)}.txt"` });
-  res.send(rows.map((r) => `[${new Date(r.ts).toISOString().replace('T', ' ').slice(0, 19)}] ${r.name}: ${r.text}`).join('\n'));
-});
 app.put('/api/stt/model', need, admin, wrap((req, res) => {
   const stt = require('./stt'); stt.setModel(String(req.body?.model)); audit.write(null, `${req.acct.username} set the transcription model to ${stt.model()}`, { action: 'admin.settings' });
   for (const id of hub.bots.keys()) hub.toBot(id, { t: 'clips' }); res.json({ ok: true });
@@ -381,8 +374,7 @@ if (DEMO && count() === 0) {
 }
 for (const row of q('SELECT * FROM bots').all()) { try { startBot(row); } catch (e) { console.error('Bot', row.id, e.message); } }
 
-require('./stt').onStatus(() => { for (const b of hub.bots.values()) for (const s of b.sessions.values()) if (s.captions.on) b.emitRoom(s.guildId); });
-setInterval(() => q('DELETE FROM transcripts WHERE ts<?').run(Date.now() - 30 * 864e5), 36e5).unref();
+q('DELETE FROM transcripts').run(); // live captions were removed (2026-12-23): drop what they stored
 sched.start(hub);
 backup.auto();
 const CD = path.join(__dirname, '../certs');
@@ -395,3 +387,4 @@ for (const h of (process.env.HOST || '').split(',').map((x) => x.trim()).filter(
 }
 const bye = () => { for (const b of hub.bots.values()) { for (const s of b.sessions?.values() || []) { try { clips.suspend(s); } catch {} try { s.saveNow(); } catch {} } b.stop(true); } process.exit(0); };
 process.on('SIGINT', bye); process.on('SIGTERM', bye);
+process.on('unhandledRejection', (e) => console.error('Unhandled rejection:', e?.stack || e)); // log, do not crash every bot

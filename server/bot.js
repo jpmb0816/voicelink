@@ -180,6 +180,7 @@ class Bot {
       s.player = V.createAudioPlayer({ behaviors: { noSubscriber: V.NoSubscriberBehavior.Play, maxMissedFrames: 10 } });
       s.player.on(V.AudioPlayerStatus.Idle, () => s.mixer.endStream());
       s.player.on('error', (e) => { this.log(`Player: ${e.message}`); s.mixer.endStream(); });
+      conn.on('error', (e) => this.log(`Voice connection error: ${e.message}`)); // unhandled, this crashed the whole server (Discord 522)
       conn.subscribe(s.player);
       const rx = conn.receiver;
       rx.speaking.on('start', (uid) => {
