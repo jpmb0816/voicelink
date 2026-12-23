@@ -40,6 +40,52 @@ class Bot {
     this.hub = hub; this.sessions = new Map(); this.logs = []; this.status = 'offline'; this.error = null;
     this.owners = new Set(); this.warn = null; this._t = new Map();
     try { this.settings = JSON.parse(row.settings || '{}'); } catch { this.settings = {}; }
+    // Discord application id, from the token (its first part is the bot's user id), so it is known before login too.
+    try { this.appId = Buffer.from(String(row.token || '').split('.')[0], 'base64').toString('utf8').replace(/\D/g, '') || null; } catch { this.appId = null; }
+    this.standby = null; this.elsewhere = null; this.readyAt = null;
+  }
+  saveSettings() { q('UPDATE bots SET settings=? WHERE id=?').run(JSON.stringify(this.settings), this.id); }
+  refresh() { this.hub.toBot(this.id, { t: 'bot', info: this.info() }); }
+
+  // ---- one bot, several devices ----
+  // The same bot (token) running on two VoiceLink servers, say a Pi and a Windows PC, makes them fight: each sees the
+  // other's voice session as its own dropping and joins again, so the bot keeps leaving and coming back. Discord tags
+  // each voice state with the gateway session that made it: one that is not ours means the bot is in use elsewhere.
+  // Then this side steps back (standby): it drops its voice connection without telling Discord to leave (that
+  // would kick the other device out), does not rejoin and does not answer commands, until someone takes over here.
+  onRaw(p) {
+    if (p.t === 'READY') { this.gw = p.d.session_id; this.me = p.d.user?.id; this.settings = { ...this.settings, mySessions: [p.d.session_id, ...(this.settings.mySessions || []).filter((x) => x !== p.d.session_id)].slice(0, 6) }; this.saveSettings(); }
+    else if (p.t === 'GUILD_CREATE') for (const v of p.d.voice_states || []) this.foreignVoice(p.d.id, v);
+    else if (p.t === 'VOICE_STATE_UPDATE') this.foreignVoice(p.d.guild_id, p.d);
+  }
+  foreignVoice(gid, v) {
+    // Our own earlier sessions (before a restart or reconnect) are not another device.
+    if (!this.me || v.user_id !== this.me || !v.channel_id || !v.session_id || v.session_id === this.gw || (this.settings.mySessions || []).includes(v.session_id)) return;
+    this.enterStandby(gid, v.channel_id);
+  }
+  enterStandby(gid, cid, by) {
+    const first = !this.standby;
+    this.standby ||= { since: Date.now(), guilds: {}, by: null };
+    if (gid && cid) this.standby.guilds[gid] = cid;
+    if (by) this.standby.by = by;
+    if (first) {
+      this.holdVoice = true; // keep the saved voice channels for when it is taken over here
+      for (const s of this.sessions.values()) if (s.channelId || s.conn) { const c = s.conn; s.conn = null; try { c?.destroy(false); } catch {} s.cleanup(); }
+      this.holdVoice = false;
+      if (Date.now() - (this.tookOver || 0) < 60e3) this.standby.back = true; // taken straight back: an older VoiceLink or another program there
+      this.log(`This bot is in use on ${this.standby.by || 'another device'}. Paused here (no voice, no commands) so the two stop kicking each other out of voice. Use "Take over here" to run it on this device.`);
+    }
+    this.refresh();
+  }
+  // Another copy answered a command first (Discord: already acknowledged): it runs somewhere else too.
+  sawElsewhere() { const first = !this.elsewhere || Date.now() - this.elsewhere.at > 600e3; this.elsewhere = { at: Date.now() }; if (first) this.log('Another copy of this bot answered a command first: it is running on another device too.'); this.refresh(); }
+  // Taken over by another device: stop here and stay stopped (also after a restart) until started here again.
+  pause(by) { this.settings = { ...this.settings, paused: { device: by, at: Date.now() } }; this.saveSettings(); this.log(`Moved to ${by}: stopped here. Start it here to take it back.`); this.stop(); }
+  resume() { if (this.settings.paused) { const { paused, ...rest } = this.settings; this.settings = rest; this.saveSettings(); } this.standby = null; this.elsewhere = null; }
+  // After a take over: join where the bot was on the other device, else the saved channels.
+  rejoinAll(extra, by) {
+    const want = { ...(this.settings.voice || {}), ...(extra || {}) };
+    for (const [gid, cid] of Object.entries(want)) if (this.client?.guilds.cache.get(gid)?.channels.cache.has(cid) && !this.sessions.get(gid)?.channelId) audit.als.run({ source: 'system', actor: by }, () => this.sess(gid).join(cid, `${by} (take over)`)).catch((e) => this.log(`Take over: could not join (${e.message})`));
   }
   emitEvent(event, data) { try { integ.emit(this, event, data); } catch {} }
   sess(gid) { if (!this.sessions.has(gid)) this.sessions.set(gid, new Session(this, gid)); return this.sessions.get(gid); }
@@ -47,29 +93,37 @@ class Bot {
   setStatus(s, err = null) { this.status = s; this.error = err; this.hub.toBot(this.id, { t: 'bot', info: this.info() }); }
   info() {
     const u = this.client?.user;
-    return { id: this.id, name: this.name, status: this.status, error: this.error, warn: this.warn, tag: u?.tag, appId: u?.id, settings: this.settings, avatar: u?.displayAvatarURL({ size: 64 }) };
+    const appId = u?.id || this.appId, names = (o) => Object.keys(o || {}).map((g) => this.where(g, o[g]));
+    const others = require('./peers').runningElsewhere(appId).map((o) => o.name);
+    return { id: this.id, name: this.name, status: this.status, error: this.error, warn: this.warn, tag: u?.tag, appId, settings: this.settings, avatar: u?.displayAvatarURL({ size: 64 }),
+      standby: this.standby && { since: this.standby.since, by: this.standby.by || others[0] || null, where: names(this.standby.guilds), back: !!this.standby.back },
+      paused: this.settings.paused || null, elsewhere: this.elsewhere && { at: this.elsewhere.at, by: others[0] || null }, others };
   }
 
   async start(content = true) {
-    const why = this.retries ? this.error : null; this.stop(true); if (content) this.warn = null; this.setStatus('connecting', why);
+    const why = this.retries ? this.error : null; this.stop(true); if (content) this.warn = null; this.standby = null; this.elsewhere = null; this.setStatus('connecting', why);
     const gen = this._gen; // stop() bumps this, so a stale login or retry can tell it was cancelled
     const intents = [I.Guilds, I.GuildVoiceStates, I.GuildMessages]; if (content) intents.push(I.MessageContent);
     const c = this.client = new Client({ intents });
     c.on('clientReady', async () => {
-      this.retries = 0; this.setStatus('online');
+      this.retries = 0; this.readyAt = Date.now(); this.appId = c.user.id; this.setStatus('online');
+      // A linked device already runs this bot: step back instead of joining voice (server/peers.js).
+      const other = require('./peers').runningElsewhere(c.user.id)[0]; if (other && !this.standby) this.enterStandby(null, null, other.name);
       try { const app = await c.application.fetch(); this.owners = new Set(app.owner?.members ? [...app.owner.members.keys()] : [app.owner?.id]); } catch {}
       for (const g of c.guilds.cache.values()) g.commands.set([CMD]).catch(() => {});
       this.emitGuilds();
-      if (this.settings.autoRejoin !== false) for (const [gid, cid] of Object.entries(this.settings.voice || {})) if (c.guilds.cache.get(gid)?.channels.cache.has(cid) && !this.sessions.get(gid)?.channelId) audit.als.run({ source: 'system', actor: 'auto-rejoin' }, () => this.sess(gid).join(cid, 'Auto-rejoin after restart')).catch((e) => this.log(`Auto-rejoin failed: ${e.message}`));
+      const extra = this.pendingJoin; this.pendingJoin = null; if (extra && !this.standby) this.rejoinAll(extra, 'Take over');
+      if (this.settings.autoRejoin !== false && !this.standby) for (const [gid, cid] of Object.entries(this.settings.voice || {})) if (c.guilds.cache.get(gid)?.channels.cache.has(cid) && !this.sessions.get(gid)?.channelId) audit.als.run({ source: 'system', actor: 'auto-rejoin' }, () => this.sess(gid).join(cid, 'Auto-rejoin after restart')).catch((e) => this.log(`Auto-rejoin failed: ${e.message}`));
     });
     c.on('guildCreate', (g) => { g.commands.set([CMD]).catch(() => {}); this.emitGuilds(); });
     c.on('guildDelete', (g) => { this.sessions.get(g.id)?.cleanup(); this.emitGuilds(); });
+    c.on('raw', (p) => { try { this.onRaw(p); } catch (e) { this.log(`Device check: ${e.message}`); } }); // before discord.js handles it
     c.on('voiceStateUpdate', (o, n) => this.onVoice(o, n));
     c.on('channelUpdate', (o, n) => n.guild && this.emitRoom(n.guild.id));
     c.on('messageCreate', (m) => { if (m.guild) this.hub.toChatWatchers(this, m.guild.id, m.channelId, () => ({ t: 'chat', m: this.msg(m) })); }); // only sent to panels that have this chat open
-    c.on('interactionCreate', (i) => i.isStringSelectMenu() && i.customId === 'vlyt' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music' }, () => this.onPick(i)).catch((e) => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
-    c.on('interactionCreate', (i) => i.isMessageComponent() && i.customId.startsWith('vlsb:') && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.sounds' }, () => panel.onComponent(this, i)).catch((e) => this.log(`Soundboard panel: ${e.message}`)));
-    c.on('interactionCreate', (i) => i.isChatInputCommand() && i.commandName === 'vl' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.' + i.options.getSubcommand(false) }, () => this.onCommand(i)).catch((e) => i[i.deferred || i.replied ? 'followUp' : 'reply']({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
+    c.on('interactionCreate', (i) => !this.standby && i.isStringSelectMenu() && i.customId === 'vlyt' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music' }, () => this.onPick(i)).catch((e) => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
+    c.on('interactionCreate', (i) => !this.standby && i.isMessageComponent() && i.customId.startsWith('vlsb:') && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.sounds' }, () => panel.onComponent(this, i)).catch((e) => this.log(`Soundboard panel: ${e.message}`)));
+    c.on('interactionCreate', (i) => !this.standby && i.isChatInputCommand() && i.commandName === 'vl' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.' + i.options.getSubcommand(false) }, () => this.onCommand(i)).catch((e) => (e.code === 40060 ? this.sawElsewhere() : i[i.deferred || i.replied ? 'followUp' : 'reply']({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {}))));
     c.on('error', (e) => this.log(`Client error: ${e.message}`));
     // Network drops: discord.js reconnects by itself; show it, and restart if it gives up.
     c.on('shardReconnecting', () => this.status === 'online' && this.setStatus('connecting', 'Lost connection to Discord. Reconnecting…'));
@@ -173,6 +227,7 @@ class Bot {
 
   // ---- voice ----
   async voiceJoin(s, cid) {
+    if (this.standby) throw new Error(`This bot is in use on ${this.info().standby.by || 'another device'}. Take over here first.`);
     const ch = this.vchan(s.guildId, cid);
     if (!ch.permissionsFor(ch.guild.members.me).has([P.Connect, P.Speak])) throw new Error('Bot lacks Connect/Speak in that channel.');
     const conn = V.joinVoiceChannel({ channelId: cid, guildId: s.guildId, adapterCreator: ch.guild.voiceAdapterCreator, group: 'bot' + this.id, selfMute: s.selfMute, selfDeaf: s.selfDeaf });
@@ -199,17 +254,17 @@ class Bot {
   }
   rejoin(s, cid, n) {
     const D = [3, 10, 30, 60, 120];
-    if (!cid || s.channelId !== cid || this.stopping) return;
+    if (!cid || s.channelId !== cid || this.stopping || this.standby) return;
     if (n >= D.length) { s.rejoining = false; this.log('Could not reconnect to voice. Gave up.'); s.cleanup(); return; }
     s.rejoining = true; this.emitRoom(s.guildId);
     setTimeout(() => {
-      if (s.channelId !== cid || s.conn || this.status !== 'online') return;
+      if (s.channelId !== cid || s.conn || this.status !== 'online' || this.standby) return;
       audit.als.run({ source: 'system', actor: 'auto-rejoin' }, () => s.join(cid, 'Auto-rejoin')).then(() => { s.rejoining = false; this.emitRoom(s.guildId); })
         .catch((e) => { s.conn?.destroy(); s.conn = null; this.log(`Rejoin attempt ${n + 1} failed: ${e.message}`); this.rejoin(s, cid, n + 1); });
     }, D[n] * 1000);
   }
   saveVoice(gid, cid) {
-    if (this.stopping) return;
+    if (this.stopping || this.holdVoice) return;
     const v = { ...(this.settings.voice || {}) }; if (cid) v[gid] = cid; else delete v[gid];
     if (JSON.stringify(v) === JSON.stringify(this.settings.voice || {})) return;
     this.settings = { ...this.settings, voice: v }; q('UPDATE bots SET settings=? WHERE id=?').run(JSON.stringify(this.settings), this.id);

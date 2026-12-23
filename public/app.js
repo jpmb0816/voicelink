@@ -343,7 +343,7 @@ async function loadBots() {
   const nav = $('#bots'); if (!nav) return;
   nav.replaceChildren(...(S.bots.length ? S.bots.map((b) => {
     const a = b.active[0];
-    const sub = b.status !== 'online' ? (b.status === 'error' ? 'Error' : b.status === 'connecting' ? 'Connecting' : 'Offline') : a ? `${a.channel} · ${a.guild}${a.by ? ' · ' + a.by : ''}` : b.role === 'owner' ? 'Idle' : `Shared · ${b.role}`;
+    const sub = b.standby ? `In use on ${b.standby.by || 'another device'}` : b.paused ? `Moved to ${b.paused.device}` : b.status !== 'online' ? (b.status === 'error' ? 'Error' : b.status === 'connecting' ? 'Connecting' : 'Offline') : a ? `${a.channel} · ${a.guild}${a.by ? ' · ' + a.by : ''}` : b.role === 'owner' ? 'Idle' : `Shared · ${b.role}`;
     return h('button', { class: 'botitem' + (b.id === S.botId && S.page === 'bot' ? ' on' : ''), onclick: () => { S.page = 'bot'; drawer(false); if (b.id !== S.botId) { S.botId = b.id; S.guildId = null; } renderMain(); } },
       h('span', { class: 'avwrap' }, b.avatar ? img(b.avatar) : h('div', { class: 'av row' }, ic('bot', 'sm')), h('span', { class: 'dot ' + b.status })),
       h('span', { class: 'grow' }, h('div', { class: 'ell' }, b.name), h('div', { class: 'small mut ell' }, sub)));
@@ -428,7 +428,13 @@ function renderBanners() {
   const i = S.info || {}, r = S.room, out = [];
   if (i.status === 'error') out.push(h('div', { class: 'banner err' }, ic('power'), h('span', { class: 'grow' }, i.error || 'Bot error'), S.role === 'owner' ? h('button', { class: 'btn sm', onclick: botSettings }, 'Fix token') : null));
 
+  // One bot, several devices (server/bot.js, peers.js): where it runs, and taking it over here.
+  const own = S.role === 'owner', tk = (label = 'Take over here') => own ? h('button', { class: 'btn sm pri', onclick: takeOver }, label) : null;
+  if (i.standby) out.push(h('div', { class: 'banner warn' }, ic('bot'), h('span', { class: 'grow' }, `${i.name} is in use on ${i.standby.by || 'another device'}${i.standby.where?.length ? ` (${i.standby.where.join(', ')})` : ''}. Paused here, so the two don't keep kicking each other out of voice.`,
+    i.standby.back ? ' It was taken back right away: that device may run an older VoiceLink or another program. Update it, or stop the bot there.' : ''), tk()));
+  else if (i.paused) out.push(h('div', { class: 'banner' }, ic('bot'), h('span', { class: 'grow' }, `Moved to ${i.paused.device} on ${new Date(i.paused.at).toLocaleString()}. Not running on this device.`), tk('Run it here')));
   else if (i.status === 'offline') out.push(h('div', { class: 'banner' }, ic('power'), h('span', { class: 'grow' }, 'Bot is offline.'), S.role === 'owner' ? h('button', { class: 'btn sm', onclick: () => power(true) }, 'Start') : null));
+  if (i.elsewhere && !i.standby) out.push(h('div', { class: 'banner warn' }, ic('bot'), h('span', { class: 'grow' }, `Another copy of ${i.name} answers commands too${i.elsewhere.by ? ` (on ${i.elsewhere.by})` : ''}. Run it on one device only.`), tk(), own ? h('button', { class: 'btn sm', onclick: () => power(false) }, 'Stop here') : null));
   const bp = $('#botpill'); if (bp) { const t = i.status === 'connecting' && i.error ? i.error : ''; bp.classList.toggle('hide', !t); if (bp.lastChild.textContent !== t) bp.lastChild.textContent = t; }
   if (i.warn) out.push(h('div', { class: 'banner' }, ic('chat'), h('span', { class: 'grow' }, i.warn)));
   if (lockedByOther()) {
@@ -1464,6 +1470,13 @@ function addBotModal() {
       catch (x) { err.textContent = x.message; e.target.disabled = false; }
     } }, 'Add bot')]);
 }
+async function takeOver() {
+  try {
+    const r = await api(`/bots/${S.botId}/takeover`, { method: 'POST' });
+    toast(r.stopped.length ? `Stopped on ${r.stopped.join(', ')}. Running here now.` : 'Running here now.');
+    if (r.failed.length) toast(`Could not stop it on: ${r.failed.join('; ')}`, true);
+  } catch (e) { errT(e); }
+}
 async function power(on) { try { await api(`/bots/${S.botId}/power`, { method: 'POST', body: { on } }); } catch (e) { errT(e); } }
 async function botSettings() {
   const id = S.botId, i = S.info;
@@ -1581,6 +1594,50 @@ async function audioModal() {
 }
 
 // ---------- admin ----------
+// Admin: this device (name, id), its data profiles, and linked devices (server/device.js, server/peers.js).
+function devicesBox() {
+  const box = h('div', { class: 'box col' }, h('b', {}, 'This device, profiles and linked devices'), h('p', { class: 'small mut' }, 'Loading…'));
+  const restarting = (what) => { modal('Restarting', h('p', {}, `${what} VoiceLink is restarting. This page reloads in a few seconds. If it does not come back, start VoiceLink again.`)); setTimeout(() => location.reload(), 8000); };
+  const run = (p, opt) => api(p, opt).then(draw).catch(errT);
+  let linkForm = false;
+  function draw(v) {
+    const act = v.profiles.list.find((x) => x.id === v.activeProfile);
+    const name = h('input', { value: v.device.name, maxlength: 40, 'aria-label': 'Device name' });
+    const pname = h('input', { placeholder: 'New profile name', maxlength: 40, 'aria-label': 'New profile name' });
+    const url = h('input', { placeholder: 'Other device address, like https://100.101.102.103:3051', 'aria-label': 'Other device address' });
+    const code = h('input', { placeholder: 'Code shown on it', inputmode: 'numeric', maxlength: 9, 'aria-label': 'Pairing code' });
+    const botLine = (b) => h('div', { class: 'small' }, h('span', { class: 'dot ' + (b.standby || b.paused ? '' : b.status) }), ' ', h('b', {}, b.name), ': ',
+      b.paused ? 'moved away (not running)' : b.standby ? 'paused (in use elsewhere)' : b.status === 'online' ? (b.voice.length ? `running · ${b.voice.join(', ')}` : 'running') : b.status);
+    box.replaceChildren(h('div', { class: 'row' }, h('b', { class: 'grow' }, 'This device, profiles and linked devices'), h('button', { class: 'btn sm', onclick: (e) => { e.currentTarget.disabled = true; run('/admin/peers/refresh', { method: 'POST' }); } }, 'Refresh')),
+      h('div', { class: 'col' }, h('b', {}, 'This device'),
+        h('div', { class: 'row' }, name, h('button', { class: 'btn', onclick: () => run('/admin/device', { method: 'PUT', body: { name: name.value } }).then(() => toast('Saved')) }, 'Save')),
+        h('p', { class: 'small mut' }, `ID ${v.device.id} · profile ${act?.name || 'Default'}. The name shows on your other devices and in their warnings.`)),
+      h('div', { class: 'sec' }, h('b', {}, 'Profiles'),
+        h('p', { class: 'small mut' }, 'Each profile has its own bots, sounds, soundboards, schedules and settings. Switching restarts VoiceLink and shows only that profile\'s data; the others stay saved. A new profile starts empty, with the same accounts.'),
+        h('div', { class: 'list' }, v.profiles.list.map((p) => h('div', { class: 'li' }, ic('user', 'sm'), h('div', { class: 'grow' }, h('b', {}, p.name), p.id === v.activeProfile ? h('span', { class: 'badge ok' }, 'In use') : null),
+          p.id === v.activeProfile ? null : h('button', { class: 'btn sm', onclick: async () => { if (await confirmBox(`Switch to the profile "${p.name}"? VoiceLink restarts and then shows only that profile's bots and data. If your account is not in that profile, sign in with one that is.`, 'Switch', false)) api(`/admin/profiles/${p.id}/use`, { method: 'POST' }).then(() => restarting(`Switching to ${p.name}.`)).catch(errT); } }, 'Use'),
+          h('button', { class: 'btn sm icon ghost', 'aria-label': `Actions for ${p.name}`, onclick: (e) => pop(e.currentTarget, [
+            { icon: 'tune', label: 'Rename', fn: async () => { const n = prompt('New name', p.name); if (n) run(`/admin/profiles/${p.id}`, { method: 'PATCH', body: { name: n } }); } },
+            p.id === 'default' || p.id === v.activeProfile ? null : { icon: 'trash', label: 'Delete', danger: true, fn: async () => { if (await confirmBox(`Delete the profile "${p.name}" and all its bots, sounds and data? This cannot be undone.`, 'Delete')) run(`/admin/profiles/${p.id}`, { method: 'DELETE' }); } }]) }, ic('more', 'sm'))))),
+        h('div', { class: 'row' }, pname, h('button', { class: 'btn', onclick: () => run('/admin/profiles', { method: 'POST', body: { name: pname.value } }).then(() => toast('Profile created')) }, 'Create'))),
+      h('div', { class: 'sec' }, h('b', {}, 'Linked devices'),
+        h('p', { class: 'small mut' }, 'Link your other VoiceLink servers, for example the Raspberry Pi and this PC. Then each bot runs on one device at a time: the other shows where it runs and can take it over, and you can copy all data across. They must reach each other: same network, Tailscale (works from anywhere), or an online address. Even unlinked, a device that sees its bot in use elsewhere steps back instead of fighting.'),
+        v.peers.length ? h('div', { class: 'list' }, v.peers.map((p) => h('div', { class: 'li', style: 'align-items:flex-start' }, h('span', { class: 'dot ' + (p.ok ? 'online' : '') }),
+          h('div', { class: 'grow col', style: 'gap:4px' }, h('div', { class: 'row' }, h('b', {}, p.name), h('span', { class: 'small mut' }, p.ok ? `profile ${p.profile} · v${p.version}` : `unreachable${p.error ? ': ' + p.error : ''}`)),
+            h('div', { class: 'small mut ell' }, p.url || ''), p.ok ? (p.bots.length ? p.bots.map(botLine) : h('div', { class: 'small mut' }, 'No bots.')) : null),
+          h('button', { class: 'btn sm icon ghost', 'aria-label': `Actions for ${p.name}`, onclick: (e) => pop(e.currentTarget, [
+            { icon: 'download', label: `Get all data from ${p.name}`, fn: async () => { if (await confirmBox(`Replace ALL data in this device's profile "${act?.name}" (accounts, bots, sounds, settings) with the data from ${p.name}? This device's current data is kept in a pre-restore folder. VoiceLink restarts.`, 'Replace data here')) api(`/admin/peers/${p.id}/pull`, { method: 'POST' }).then(() => restarting(`Data copied from ${p.name}.`)).catch(errT); } },
+            { icon: 'upload', label: `Send my data to ${p.name}`, fn: async () => { if (await confirmBox(`Replace ALL data on ${p.name} (its profile "${p.profile || '?'}") with this device's data? Its current data is kept in a pre-restore folder there, and it restarts.`, `Replace data on ${p.name}`)) api(`/admin/peers/${p.id}/push`, { method: 'POST' }).then(() => toast(`Sent. ${p.name} restarts.`)).catch(errT); } },
+            '-', { icon: 'trash', label: 'Unlink', danger: true, fn: async () => { if (await confirmBox(`Unlink ${p.name}? Both devices forget each other.`, 'Unlink')) run(`/admin/peers/${p.id}`, { method: 'DELETE' }); } }]) }, ic('more', 'sm'))))) : h('p', { class: 'small' }, 'No linked devices yet.'),
+        v.code ? h('div', { class: 'box col' }, h('b', {}, `Pairing code: ${v.code.code.replace(/(\d{4})(\d{4})/, '$1 $2')}`), h('p', { class: 'small mut' }, `On the other device: Admin → Linked devices → Link to a device. Enter this code and one of these addresses (valid for 10 minutes):`), v.code.urls.map((u) => h('code', {}, u)), h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => run('/admin/link/code', { method: 'DELETE' }).then(() => api('/admin/devices').then(draw)) }, 'Close')))
+          : null,
+        linkForm ? h('div', { class: 'col' }, url, h('div', { class: 'row' }, code, h('button', { class: 'btn pri', onclick: (e) => { e.currentTarget.disabled = true; api('/admin/link', { method: 'POST', body: { url: url.value, code: code.value } }).then((x) => { linkForm = false; draw(x); toast('Linked'); }).catch((x) => { e.target.disabled = false; errT(x); }); } }, 'Link'), h('button', { class: 'btn', onclick: () => { linkForm = false; draw(v); } }, 'Cancel')))
+          : h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => api('/admin/link/code', { method: 'POST' }).then(() => api('/admin/devices').then(draw)).catch(errT) }, 'Show pairing code'), h('button', { class: 'btn', onclick: () => { linkForm = true; draw(v); } }, 'Link to a device…'))));
+  }
+  api('/admin/devices').then(draw).catch(errT);
+  return box;
+}
+
 // Admin: how friends reach this server. Best online (a link that works anywhere); otherwise Tailscale on every computer.
 const GUIDE = 'https://github.com/jpmb0816/voicelink/blob/main/docs/SETUP.md#5b-let-friends-connect-from-anywhere';
 function friendsBox(n) {
@@ -1610,6 +1667,7 @@ async function renderAdmin(main) {
       h('div', { class: 'box col' }, h('b', {}, 'Sign-ups'),
         h('label', { class: 'switch' }, h('span', {}, 'Allow new accounts', h('div', { class: 'small mut' }, 'Show "Create account" on the sign-in page.')), h('input', { type: 'checkbox', checked: d.settings.registration, onchange: (e) => setS({ registration: e.target.checked }) })),
         h('label', { class: 'switch' }, h('span', {}, 'Require admin approval', h('div', { class: 'small mut' }, 'New accounts wait as Pending until approved.')), h('input', { type: 'checkbox', checked: d.settings.approval, onchange: (e) => setS({ approval: e.target.checked }) }))),
+      devicesBox(),
       friendsBox(d.network),
       h('div', { class: 'box' }, h('b', {}, `Accounts (${d.accounts.length})`), h('div', { style: null, class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['User', 'Role', 'Status', 'Bots', ''].map((t) => h('th', {}, t)))),
         h('tbody', {}, d.accounts.map((a) => h('tr', {},

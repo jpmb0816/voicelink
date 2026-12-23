@@ -19,6 +19,7 @@ const integ = require('./integrations');
 const audit = require('./audit');
 const boards = require('./boards');
 const clips = require('./clips');
+const peers = require('./peers');
 
 const PORT = Number(process.env.PORT) || 3051;
 const DEMO = process.env.DEMO === '1' || process.argv.includes('--demo');
@@ -39,6 +40,7 @@ app.use((req, res, next) => {
 app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', maxAge: 0 } /* always revalidate (ETag), so a fix reaches every browser on the next load */));
 app.use('/api/v1', integ.v1(hub));
 require('./appapi').routes(app, hub); // desktop soundboard app (Bearer tokens)
+peers.peerRoutes(app); // linked devices call /api/peer/* (no browser, token auth)
 app.use('/api', express.json({ limit: '32kb' }), (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (req.method !== 'GET') { // CSRF: same-origin only
@@ -145,17 +147,9 @@ app.get('/api/admin', need, admin, (req, res) => res.json({
   settings: { registration: getSetting('registration', '0') === '1', approval: getSetting('approval', '1') === '1' },
   accounts: q(`SELECT a.id,a.username,a.role,a.status,a.created,a.totp IS NOT NULL tfa,(SELECT COUNT(*) FROM bots b WHERE b.owner_id=a.id) bots FROM accounts a ORDER BY a.id`).all()
     .map((a) => ({ ...a, online: hub.accountOnline(a.id) })),
-  network: netInfo(),
+  network: peers.netInfo(),
 }));
-// Addresses for the Admin page's "Let friends connect" box: local network and Tailscale (100.64.0.0/10), and
-// whether the certificate covers each one (if not: npm run cert -- --force, then restart).
-function netInfo() {
-  const all = Object.entries(os.networkInterfaces()).flatMap(([n, l]) => (l || []).filter((i) => i.family === 'IPv4' && !i.internal && !/^169\.254\./.test(i.address)).map((i) => ({ n, a: i.address })));
-  const isTs = (i) => { const [x, y] = i.a.split('.').map(Number); return (x === 100 && y >= 64 && y < 128) || /tailscale/i.test(i.n); };
-  let san = ''; try { san = new crypto.X509Certificate(fs.readFileSync(path.join(CD, 'cert.pem'))).subjectAltName || ''; } catch {}
-  const mk = (i) => ({ url: `${TLS ? 'https' : 'http'}://${i.a}:${PORT}`, cert: !TLS || san.split(', ').includes(`IP Address:${i.a}`) });
-  return { port: PORT, lan: all.filter((i) => !isTs(i)).map(mk), tailscale: all.filter(isTs).map(mk) };
-}
+peers.adminRoutes(app, { need, admin, wrap, fail }); // Admin → This device, Profiles, Linked devices
 app.put('/api/admin/settings', need, admin, (req, res) => {
   const b = req.body || {};
   if ('registration' in b) setSetting('registration', b.registration ? 1 : 0);
@@ -215,15 +209,19 @@ app.post('/api/admin/restore', need, admin, rupload.single('file'), wrap(async (
     const r = backup.stage(req.file.path, req.body?.passphrase);
     audit.write(null, `${req.acct.username} restored a backup (${r.accounts} accounts, ${r.sounds} sounds). Restarting.`, { action: 'backup.restore' });
     res.json({ ok: true, ...r });
-    setTimeout(() => { for (const b of hub.bots.values()) b.stop(true); process.exit(0); }, 800);
+    restart();
   } finally { if (req.file) fs.rm(req.file.path, () => {}); }
 }));
+
+// Restart after a restore, a profile switch or data from a linked device: scripts/run.js (Windows) and the
+// systemd service (Linux) start the server again. Run by hand (npm start), it just stops.
+function restart() { setTimeout(() => { for (const b of hub.bots.values()) b.stop(true); process.exit(0); }, 800); }
 
 // ---- bots ----
 const TOKEN_RE = /^[\w-]{20,40}\.[\w-]{4,10}\.[\w-]{20,80}$/;
 function startBot(row) {
   const b = DEMO && row.token === 'demo' ? new (require('./demo').DemoBot)(row, hub) : new Bot({ ...row, token: row.token === 'demo' ? '' : dec(row.token) }, hub);
-  hub.bots.set(row.id, b); b.start(); return b;
+  hub.bots.set(row.id, b); if (!b.settings.paused) b.start(); return b; // paused: moved to a linked device (Take over / Start brings it back)
 }
 function removeBot(id) {
   const b = hub.bots.get(id); if (b) b.stop();
@@ -258,7 +256,15 @@ app.patch('/api/bots/:id', need, botAccess('owner'), wrap((req, res) => {
   else hub.toBot(req.bot.id, { t: 'bot', info: req.bot.info() });
   res.json({ ok: true });
 }));
-app.post('/api/bots/:id/power', need, botAccess('owner'), (req, res) => { req.body?.on ? req.bot.start() : req.bot.stop(); res.json({ ok: true }); });
+app.post('/api/bots/:id/power', need, botAccess('owner'), (req, res) => { if (req.body?.on) { req.bot.resume(); req.bot.start(); } else req.bot.stop(); res.json({ ok: true }); });
+// Run this bot on this device: stop it on linked devices that run it, then join where it was (server/peers.js, bot.js).
+app.post('/api/bots/:id/takeover', need, botAccess('owner'), wrap(async (req, res) => {
+  const b = req.bot, back = { ...(b.standby?.guilds || {}) }, r = await peers.takeOver(b);
+  b.resume(); b.tookOver = Date.now(); b.log(`${req.acct.username} took the bot over on this device${r.stopped.length ? ` (stopped on ${r.stopped.join(', ')})` : ''}`);
+  if (b.status !== 'online') { b.pendingJoin = back; b.start(); }
+  else { b.refresh(); setTimeout(() => b.rejoinAll(back, req.acct.username), r.stopped.length ? 1500 : 0); } // give the other device a moment to leave voice
+  res.json(r);
+}));
 app.delete('/api/bots/:id', need, botAccess('owner'), (req, res) => { removeBot(req.bot.id); res.json({ ok: true }); });
 
 app.get('/api/bots/:id/shares', need, botAccess('owner'), (req, res) => res.json({ rights: RIGHTS, presets: PRESETS, list: q('SELECT s.account_id id,a.username,s.role,s.perms FROM shares s JOIN accounts a ON a.id=s.account_id WHERE s.bot_id=?').all(req.bot.id).map((s) => ({ ...s, perms: s.perms ? s.perms.split(',') : PRESETS[s.role] || [] })) }));
@@ -389,6 +395,8 @@ sched.start(hub);
 backup.auto();
 const CD = path.join(__dirname, '../certs');
 const TLS = fs.existsSync(CD + '/key.pem') && { key: fs.readFileSync(CD + '/key.pem'), cert: fs.readFileSync(CD + '/cert.pem') };
+peers.init({ hub, port: PORT, tls: !!TLS, certFile: path.join(CD, 'cert.pem'), version: require('../package.json').version, backup, restart,
+  log: (text) => audit.write(null, text, { source: 'system', action: 'devices' }) });
 // HOST may list several addresses ("192.168.1.x,127.0.0.1") so Tailscale Serve can take the same port on the Tailscale IP. Unset = all interfaces.
 for (const h of (process.env.HOST || '').split(',').map((x) => x.trim()).filter(Boolean).concat(process.env.HOST ? [] : [undefined])) {
   const server = TLS ? require('https').createServer(TLS, app) : http.createServer(app);

@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 
-const DATA = process.env.VL_DATA || path.join(__dirname, '..', 'data');
+const DATA = require('./device').dataDir(); // the active profile's folder (server/device.js)
 fs.mkdirSync(path.join(DATA, 'sounds'), { recursive: true, mode: 0o700 });
 // Apply a staged restore (from Admin → Restore) before opening the DB.
 const RS = path.join(DATA, 'restore');

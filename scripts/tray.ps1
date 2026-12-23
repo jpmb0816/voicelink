@@ -48,6 +48,15 @@ function Get-EnvValue($k) {
   if (Test-Path $f) { $l = Get-Content $f | Where-Object { $_ -match "^$k=" } | Select-Object -Last 1; if ($l) { return $l.Substring($k.Length + 1).Trim() } }
 }
 function Get-Port { $p = 0; if ([int]::TryParse((Get-EnvValue PORT), [ref]$p) -and $p -gt 0) { $p } else { 3051 } }
+# This server as a device, and its data profile (server/device.js keeps them in the base data folder).
+function Get-DeviceInfo {
+  $d = Get-EnvValue VL_DATA; if (-not $d) { $d = 'data' }; if (-not [IO.Path]::IsPathRooted($d)) { $d = Join-Path $root $d }
+  $dev = try { Get-Content (Join-Path $d 'device.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+  $pr = try { Get-Content (Join-Path $d 'profiles.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+  $name = if ($dev.name) { $dev.name } else { $env:COMPUTERNAME }
+  $prof = 'Default'; if ($pr -and $pr.active) { $x = @($pr.list) | Where-Object { $_.id -eq $pr.active } | Select-Object -First 1; if ($x) { $prof = $x.name } }
+  "Device $name $mid profile $prof"
+}
 function Get-LogFile { $d = Get-EnvValue VL_DATA; if (-not $d) { $d = 'data' }; if (-not [IO.Path]::IsPathRooted($d)) { $d = Join-Path $root $d }; Join-Path $d 'voicelink.log' }
 # The address other devices use: the IPv4 address of a network that has a gateway (not a virtual adapter).
 function Get-LanIP {
@@ -150,6 +159,7 @@ function Open-Log { $f = Get-LogFile; Start-Process powershell.exe -ArgumentList
 $title = Add-Label "VoiceLink server $version"; $title.Font = New-Object Drawing.Font($menu.Font, [Drawing.FontStyle]::Bold)
 $status = Add-Label ''
 $where = Add-Label ''; $where.ForeColor = [Drawing.SystemColors]::GrayText
+$devLabel = Add-Label ''; $devLabel.ForeColor = [Drawing.SystemColors]::GrayText
 Add-Sep
 $open = Add-Item 'Open panel' { Start-Process "https://localhost:$(Get-Port)" }; $open.Font = New-Object Drawing.Font($menu.Font, [Drawing.FontStyle]::Bold)
 $copyLocal = Add-Item 'Copy link for this PC' { Copy-Text "https://localhost:$(Get-Port)" }
@@ -237,6 +247,7 @@ function Update-State {
   $status.ForeColor = switch ($state) { 'Running' { [Drawing.Color]::FromArgb(36, 128, 60) } 'Stopped' { [Drawing.SystemColors]::GrayText } default { [Drawing.Color]::FromArgb(176, 112, 0) } }
   $ip = Get-LanIP
   $where.Text = "Port $port" + $(if ($t) { if (Test-AutoStart $t) { " $mid starts with Windows" } else { " $mid starts only when you start it" } } else { " $mid no background task" })
+  $devLabel.Text = Get-DeviceInfo
   $copyLocal.ShortcutKeyDisplayString = "localhost:$port"
   $tsIp = Get-TailscaleIP; $copyTs.ShortcutKeyDisplayString = $(if ($tsIp) { "${tsIp}:$port" } else { 'not installed: guide' })
   $copyLan.Enabled = [bool]$ip; $copyLan.ShortcutKeyDisplayString = $(if ($ip) { "${ip}:$port" } else { 'no network' })

@@ -2,7 +2,7 @@
 
 From nothing to a working bot in a Discord voice room: create the Discord bot, install VoiceLink on Linux / Raspberry Pi or Windows, connect them, then run and maintain it.
 
-**Contents**: [1. What you need](#1-what-you-need) · [2. Create the Discord bot](#2-create-the-discord-bot) · [3a. Install on Linux / Raspberry Pi](#3a-install-on-linux--raspberry-pi) · [3b. Install on Windows](#3b-install-on-windows) · [4. First run](#4-first-run) · [5. Use it from phones and other devices](#5-use-it-from-phones-and-other-devices) · [5b. Let friends connect from anywhere](#5b-let-friends-connect-from-anywhere) · [6. Optional extras](#6-optional-extras) · [7. Configuration](#7-configuration) · [8. Running, stopping, updating](#8-running-stopping-updating) · [9. Troubleshooting](#9-troubleshooting)
+**Contents**: [1. What you need](#1-what-you-need) · [2. Create the Discord bot](#2-create-the-discord-bot) · [3a. Install on Linux / Raspberry Pi](#3a-install-on-linux--raspberry-pi) · [3b. Install on Windows](#3b-install-on-windows) · [4. First run](#4-first-run) · [5. Use it from phones and other devices](#5-use-it-from-phones-and-other-devices) · [5b. Let friends connect from anywhere](#5b-let-friends-connect-from-anywhere) · [5c. Several devices and profiles](#5c-several-devices-and-profiles) · [6. Optional extras](#6-optional-extras) · [7. Configuration](#7-configuration) · [8. Running, stopping, updating](#8-running-stopping-updating) · [9. Troubleshooting](#9-troubleshooting)
 
 ---
 
@@ -197,6 +197,32 @@ To skip the certificate warning, use **Tailscale Serve** on the VoiceLink comput
 1. Send them the link (Option 1 or 2).
 2. They create an account, if you allow sign-ups, or you make one for them. Or they use the **Windows soundboard app** and sign in with Discord: no VoiceLink account is needed (the admin turns it on in **Bot settings → Desktop soundboard app**).
 3. Give them access in the bot's **Access** tab, or in Discord with `/vl allow`.
+
+---
+
+## 5c. Several devices and profiles
+Run the same bot on **one device at a time**. If the same bot runs on two VoiceLink servers at once (for example a Raspberry Pi and your Windows PC), the two fight. Each one sees the other's voice connection as its own dropping and joins again, so the bot keeps leaving voice and coming back.
+
+**What VoiceLink does about it** (VoiceLink 1.2 or newer, on both devices):
+- **Without any setup**: Discord tells each server which session put the bot in voice. When a server sees the bot in voice from somewhere else, it steps back: it leaves its own voice connection quietly (without kicking the other one out), stops rejoining and stops answering `/vl` commands. The panel then says **"<Bot> is in use on another device"**, with **Take over here**. Taking over makes the other side step back in turn, so there is no loop. If the other device takes the bot straight back, the panel says so: that device probably runs an older VoiceLink or another program. Update it, or stop the bot there.
+- **With linked devices** (Admin → *This device, profiles and linked devices*), the panel also names the device (**"in use on Pi5"**). **Take over here** stops the bot on that device first and keeps it stopped there, also after a restart, until it is started there again. When both start the same bot, the one that started later steps back, even before anyone joins voice.
+
+**Device name and ID**: Admin shows this device's name (edit it, for example "Pi5" or "Gaming PC") and its ID. The Windows tray icon shows the name and the profile.
+
+**Link two devices** (do this once):
+1. On the first device (for example the Pi): Admin → **Show pairing code**. It shows an 8-digit code (valid 10 minutes) and this device's addresses.
+2. On the other device: Admin → **Link to a device…**, enter one of those addresses and the code, then **Link**.
+
+The two devices must reach each other: on the same home network, both on **Tailscale** (works from anywhere, section 5b), or at an online address. They trust each other's certificate from the first link. If a device is reinstalled with a new certificate, unlink it and link it again.
+
+**Copy all data** between linked devices (accounts, bots, sounds, soundboards, schedules and settings): in the linked device's **⋯** menu, choose **Get all data from …** (replaces this device's current profile) or **Send my data to …** (replaces the other device's current profile). The replaced data is kept in a `pre-restore-…` folder, and the device that receives the data restarts. The copy happens once: later changes are not synced. Copy the data when you move the bot to another device.
+
+**Profiles**: one server can keep several separate sets of data. Each profile has its own bots, sounds, soundboards, schedules and settings. Admin → **Profiles**:
+- **Create**: a new profile starts empty, with the same accounts (so you stay signed in).
+- **Use**: VoiceLink restarts and shows only that profile's bots and data. The other profiles stay saved, and switching back brings them back.
+- **Rename** or **Delete** (not the profile in use; Default cannot be deleted).
+
+For example, the Pi uses the *Default* profile with your main bot, and the Windows PC uses a *Test* profile with a second bot, so they never fight. The profiles are in `data/` (Default) and `data/profiles/<id>/`. The device name, the profiles list and the linked devices are in `data/device.json`, `data/profiles.json` and `data/peers.json`, shared by all profiles.
 
 ---
 

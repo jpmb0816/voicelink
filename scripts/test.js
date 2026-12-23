@@ -6,7 +6,7 @@
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), { spawnSync } = require('child_process');
 const URL0 = (process.env.VL_URL || 'https://localhost:3051').replace(/\/+$/, ''), ROOT = path.join(__dirname, '..');
-const DATA = process.env.VL_DATA || path.join(ROOT, 'data'), FAKE = '100000000000000001';
+const DATA = require('../server/device').dataDir(), FAKE = '100000000000000001'; // the active profile's folder
 let cookie = '', pass = 0, fail = 0, skip = 0;
 const res = [], ok = (c, m) => { if (!c) throw new Error(m || 'check failed'); };
 async function req(method, p, { body, form, headers = {}, origin = true } = {}) {
