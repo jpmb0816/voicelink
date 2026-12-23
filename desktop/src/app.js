@@ -7,6 +7,10 @@ function h(tag, attrs, ...kids) {
   for (const k of kids.flat(9)) if (k != null && k !== false) e.append(k.nodeType ? k : String(k));
   return e;
 }
+// Icons: SVG symbols in index.html (same set as the web panel).
+function ic(n, cls = '') { const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'); s.setAttribute('class', 'i ' + cls); s.setAttribute('aria-hidden', 'true'); const u = document.createElementNS(NS, 'use'); u.setAttribute('href', '#i-' + n); s.append(u); return s; }
+const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u; // a real emoji, not the name of a server's own emoji
+const emo = (s, fallback) => (s.emojiId ? h('img', { class: 'em', src: `https://cdn.discordapp.com/emojis/${s.emojiId}.webp?size=64`, alt: '', onerror: (e) => e.target.replaceWith(h('span', { class: 'em' }, ic(fallback, 'lg'))) }) : s.emoji && EMOJI.test(s.emoji) ? h('span', { class: 'em' }, s.emoji) : h('span', { class: 'em' }, ic(fallback, 'lg')));
 let toastT; function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), bad ? 5000 : 2500); }
 const S = { cfg: null, bots: [], me: null, g: localStorage.g || null, st: null, list: null, tab: localStorage.tab || 'board', board: 'all', q: '', tag: null, cert: null, err: null, busy: false };
 const can = (x) => !!S.st?.can?.includes(x) || !!S.me?.guilds.find((g) => g.id === S.g)?.can.includes(x);
@@ -93,16 +97,16 @@ function signInScreen() {
     !S.cert && !S.err && !S.bots.length ? h('p', { class: 'mut small' }, 'No bot on this server allows app sign-in yet. The VoiceLink admin turns it on in the bot settings.') : null,
     S.bots.map((b) => h('div', { class: 'botrow' }, avatar(b.avatar, b.name), h('div', { class: 'grow' }, h('b', {}, b.name), h('div', { class: 'small ' + (b.standby ? 'mut' : b.online ? 'ok' : 'mut') }, b.standby ? `In use on ${b.standby}` : b.online ? 'Online' : 'Offline')),
       h('button', { class: 'btn discord', onclick: async (e) => { e.target.disabled = true; const r = await vl.signIn(b.id, b.appId); e.target.disabled = false; if (r.error) toast(r.error, true); else if (r.user) { toast(`Signed in as ${r.user.name}`); boot(); } } }, 'Sign in with Discord'))),
-    others().length ? h('div', { class: 'saved' }, h('b', { class: 'small mut' }, 'Saved accounts'), others().map((a) => h('div', { class: 'botrow' }, avatar(a.avatar, a.name), h('div', { class: 'grow ell' }, h('b', {}, a.name), h('div', { class: 'small mut ell' }, `${a.botName || 'bot'} @ ${a.server.replace(/^https?:\/\//, '')}`)), btn('Use', () => switchTo(a.key), 'pri')))) : null,
+    others().length ? h('div', { class: 'saved' }, h('b', { class: 'small mut' }, 'Saved accounts'), others().map((a) => h('div', { class: 'botrow' }, avatar(a.avatar, a.name), h('div', { class: 'grow ell' }, h('b', {}, a.name), h('div', { class: 'small mut ell' }, `${a.botName || 'bot'} @ ${a.server.replace(/^https?:\/\//, '')}`)), btn([ic('swap', 'sm'), 'Use'], () => switchTo(a.key), 'pri')))) : null,
     h('p', { class: 'mut small' }, 'You sign in with Discord so the bot knows who you are. VoiceLink only reads your Discord name and picture.'));
 }
 function header() {
   const gs = S.me.guilds, u = S.me.user;
   const menu = h('div', { class: 'menu hide' }, h('div', { class: 'small mut pad' }, `Signed in as ${u.name}`),
     others().map((a) => h('button', { class: 'row acc', title: 'Switch to this account', onclick: () => switchTo(a.key) }, avatar(a.avatar, a.name, 'av sm'), h('span', { class: 'ell' }, acctLabel(a)))),
-    h('button', { onclick: addAccount }, '+ Add another Discord account'),
-    h('button', { onclick: async () => { await vl.clearCache(); await loadSounds(true); render(); toast('Cache cleared'); } }, 'Clear saved sounds'),
-    h('button', { onclick: async () => { await vl.signOut(); boot(); } }, 'Sign out'));
+    h('button', { class: 'row acc', onclick: addAccount }, ic('plus'), 'Add another Discord account'),
+    h('button', { class: 'row acc', onclick: async () => { await vl.clearCache(); await loadSounds(true); render(); toast('Cache cleared'); } }, ic('trash'), 'Clear saved sounds'),
+    h('button', { class: 'row acc', onclick: async () => { await vl.signOut(); boot(); } }, ic('logout'), 'Sign out'));
   return h('header', {},
     h('div', { class: 'row who' }, avatar(S.me.bot.avatar, S.me.bot.name), h('div', { class: 'ell' }, h('b', { class: 'ell' }, S.me.bot.name), h('div', { class: 'small ' + (S.me.bot.standby ? 'mut' : S.me.bot.online ? 'ok' : 'bad') }, S.me.bot.standby ? 'Paused here' : S.me.bot.online ? 'Online' : 'Offline'))),
     gs.length > 1 ? h('select', { class: 'guild', 'aria-label': 'Server', onchange: (e) => pickGuild(e.target.value) }, gs.map((g) => h('option', { value: g.id, selected: g.id === S.g }, g.name))) : gs[0] ? h('div', { class: 'gname row', title: gs[0].name }, avatar(gs[0].icon, gs[0].name, 'av sm'), h('span', { class: 'ell' }, gs[0].name)) : null,
@@ -120,15 +124,15 @@ function paintVoice() {
 function body() {
   const m = h('main', {});
   setTimeout(paintVoice);
-  if (!S.me.bot.online) return m.append(guide('🔌', `${S.me.bot.name} is offline`, ['The bot is not connected to Discord right now.', 'Ask the VoiceLink admin to check the bot, then try again.'], [btn('Check again', loadMe, 'pri')])), m;
-  if (S.me.bot.standby) return m.append(guide('⏸️', `${S.me.bot.name} is in use on ${S.me.bot.standby}`, ['The same bot runs on another VoiceLink device, so it is paused on this server.', `Connect this app to the VoiceLink server on ${S.me.bot.standby}, or ask the admin to use "Take over here" on this one.`],
+  if (!S.me.bot.online) return m.append(guide('plug', `${S.me.bot.name} is offline`, ['The bot is not connected to Discord right now.', 'Ask the VoiceLink admin to check the bot, then try again.'], [btn('Check again', loadMe, 'pri')])), m;
+  if (S.me.bot.standby) return m.append(guide('pause', `${S.me.bot.name} is in use on ${S.me.bot.standby}`, ['The same bot runs on another VoiceLink device, so it is paused on this server.', `Connect this app to the VoiceLink server on ${S.me.bot.standby}, or ask the admin to use "Take over here" on this one.`],
     [btn('Check again', loadMe, 'pri'), others().length ? btn('Switch account', () => switchTo(others()[0].key)) : null])), m;
-  if (!S.me.guilds.length) return m.append(guide('🧭', `You are not in a server with ${S.me.bot.name}`, [
+  if (!S.me.guilds.length) return m.append(guide('compass', `You are not in a server with ${S.me.bot.name}`, [
     `${S.me.bot.name} is in ${S.me.botGuilds} server${S.me.botGuilds === 1 ? '' : 's'}, but your Discord account (${S.me.user.name}) is not in any of them.`,
     'Join the Discord server where the bot is, with this account. Or sign in with the Discord account you use there.',
     'Server admins: add the bot to your server with the invite link below.'],
   [btn('Check again', loadMe, 'pri'), others().length ? btn('Switch account', () => switchTo(others()[0].key)) : btn('Use another Discord account', addAccount), S.me.bot.invite ? btn('Copy invite link', () => { navigator.clipboard.writeText(S.me.bot.invite); toast('Invite link copied'); }) : null])), m;
-  if (!can('sounds') && !can('discord') && !can('upload')) return m.append(guide('🔒', 'You do not have soundboard access here', [
+  if (!can('sounds') && !can('discord') && !can('upload')) return m.append(guide('lock', 'You do not have soundboard access here', [
     `You are in ${S.st?.name}, but nobody gave you access to ${S.me.bot.name}'s soundboard yet.`,
     'Ask a server admin to give you access. In Discord they type:', h('code', {}, `/vl allow target:@${S.me.user.name} access:Custom sounds`),
     'Or in the VoiceLink web panel: Access tab → add you → Custom sounds / Discord sounds / Add sounds.',
@@ -137,34 +141,34 @@ function body() {
   const tabs = [['board', 'Soundboard', can('sounds')], ['discord', 'Discord sounds', can('discord')], ['add', 'Add sound', can('upload')], ['help', 'Help', true]].filter((t) => t[2]);
   if (!tabs.find((t) => t[0] === S.tab)) S.tab = tabs[0][0];
   m.append(h('div', { class: 'voice' }));
-  m.append(h('nav', { class: 'tabs', role: 'tablist' }, tabs.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(S.tab === k), class: S.tab === k ? 'on' : '', onclick: () => setTab(k) }, l)),
-    h('div', { class: 'grow' }), ['board', 'discord'].includes(S.tab) ? h('button', { class: 'btn sm danger', title: 'Stop the sounds you started', onclick: () => vl.stop(S.g) }, '■ Stop') : null));
+  m.append(h('nav', { class: 'tabs', role: 'tablist' }, tabs.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(S.tab === k), class: S.tab === k ? 'on' : '', onclick: () => setTab(k) }, ic({ board: 'music', discord: 'vol', add: 'upload', help: 'help' }[k], 'sm'), l)),
+    h('div', { class: 'grow' }), ['board', 'discord'].includes(S.tab) ? h('button', { class: 'btn sm danger', title: 'Stop the sounds you started', onclick: () => vl.stop(S.g) }, ic('stop', 'sm'), 'Stop') : null));
   m.append(S.tab === 'add' ? addTab() : S.tab === 'help' ? helpTab() : boardTab(S.tab === 'discord'));
   return m;
 }
 function guide(icon, title, lines, actions) {
-  return h('div', { class: 'center' }, h('div', { class: 'card guide' }, h('div', { class: 'big' }, icon), h('h2', {}, title), lines.map((l) => (l.nodeType ? l : h('p', {}, l))), h('div', { class: 'row wrap' }, actions)));
+  return h('div', { class: 'center' }, h('div', { class: 'card guide' }, h('div', { class: 'big' }, ic(icon, 'xl')), h('h2', {}, title), lines.map((l) => (l.nodeType ? l : h('p', {}, l))), h('div', { class: 'row wrap' }, actions)));
 }
 function boardTab(dc) {
   if (!S.list) return h('div', { class: 'center' }, h('div', { class: 'spin' }));
   const f = favs(); let items, chips = [];
-  if (dc) items = (S.list.discord || []).map((s) => ({ kind: 'd', key: 'd' + s.id, id: s.id, name: s.name, emoji: s.emoji, group: s.own ? 'This server' : 'Discord defaults', locked: s.locked }));
+  if (dc) items = (S.list.discord || []).map((s) => ({ kind: 'd', key: 'd' + s.id, id: s.id, name: s.name, emoji: s.emoji, emojiId: s.emojiId, group: s.own ? 'This server' : 'Discord defaults', locked: s.locked }));
   else { const bs = S.list.custom?.boards || []; items = (S.list.custom?.sounds || []).map((s) => ({ kind: 'c', key: 'c' + s.id, id: s.id, v: s.v, name: s.name, emoji: s.emoji, color: s.color, boards: s.boards }));
-    chips = [['all', 'All'], ['fav', '★ Favorites'], ...bs.map((b) => [String(b.id), `${b.emoji || ''} ${b.name}`.trim()])]; }
-  if (dc) chips = [['all', 'All'], ['fav', '★ Favorites'], ['This server', 'This server'], ['Discord defaults', 'Discord defaults']];
+    chips = [['all', 'All'], ['fav', 'Favorites'], ...bs.map((b) => [String(b.id), `${b.emoji || ''} ${b.name}`.trim()])]; }
+  if (dc) chips = [['all', 'All'], ['fav', 'Favorites'], ['This server', 'This server'], ['Discord defaults', 'Discord defaults']];
   if (!chips.find((c) => c[0] === S.board)) S.board = 'all';
   const shown = () => items.filter((s) => (S.board === 'all' || (S.board === 'fav' ? f.has(s.key) : dc ? s.group === S.board : s.boards?.includes(Number(S.board)))) && (!S.q || s.name.toLowerCase().includes(S.q.toLowerCase())));
   const grid = h('div', { class: 'grid' });
   const fill = () => { const l = shown(); grid.replaceChildren(...(l.length ? l.map((s) => {
     const b = h('button', { class: 'snd' + (s.locked ? ' locked' : ''), title: `${s.name}\nClick: play in voice · Right-click: preview here`, style: s.color ? `--c:${s.color}` : null,
       onclick: (e) => play(s.key, s.name, e.currentTarget), oncontextmenu: (e) => { e.preventDefault(); preview(s); } },
-    h('span', { class: 'em' }, s.emoji || '🔊'), h('span', { class: 'nm' }, s.name));
-    return h('div', { class: 'cell' }, b, h('button', { class: 'star' + (f.has(s.key) ? ' on' : ''), 'aria-label': 'Favorite', title: 'Favorite', onclick: () => toggleFav(s.key) }, '★'), h('button', { class: 'pv', 'aria-label': 'Preview', title: 'Preview on this PC', onclick: () => preview(s) }, '▶'));
+    emo(s, dc ? 'vol' : 'music'), h('span', { class: 'nm' }, s.name));
+    return h('div', { class: 'cell' }, b, h('button', { class: 'star' + (f.has(s.key) ? ' on' : ''), 'aria-label': 'Favorite', title: 'Favorite', onclick: () => toggleFav(s.key) }, ic('star', 'sm')), h('button', { class: 'pv', 'aria-label': 'Preview', title: 'Preview on this PC', onclick: () => preview(s) }, ic('play', 'sm')));
   }) : [h('p', { class: 'mut empty' }, S.q ? 'No sound matches your search.' : S.board === 'fav' ? 'No favorites yet. Click ★ on a sound.' : 'No sounds here yet.')])); };
   fill();
   const search = h('input', { type: 'search', placeholder: 'Search sounds  ( / )', value: S.q, 'aria-label': 'Search sounds', oninput: (e) => { S.q = e.target.value; fill(); } });
   return h('section', { class: 'board' },
-    h('div', { class: 'bar' }, search, h('div', { class: 'chips' }, chips.map(([k, l]) => h('button', { class: 'chip' + (S.board === k ? ' on' : ''), onclick: () => { S.board = k; render(); } }, l))), h('button', { class: 'btn icon sm ghost', title: 'Refresh', 'aria-label': 'Refresh', onclick: async () => { await loadSounds(true); render(); toast('Updated'); } }, '⟳')),
+    h('div', { class: 'bar' }, search, h('div', { class: 'chips' }, chips.map(([k, l]) => h('button', { class: 'chip' + (S.board === k ? ' on' : ''), onclick: () => { S.board = k; render(); } }, k === 'fav' ? ic('star', 'sm') : null, l))), h('button', { class: 'btn icon sm ghost', title: 'Refresh', 'aria-label': 'Refresh', onclick: async () => { await loadSounds(true); render(); toast('Updated'); } }, ic('refresh', 'sm'))),
     grid);
 }
 function addTab() {
@@ -173,8 +177,8 @@ function addTab() {
   const board = h('select', { 'aria-label': 'Board' }, h('option', { value: '' }, 'No board'), bs.map((b) => h('option', { value: b.id }, `${b.emoji || ''} ${b.name}`.trim())));
   const info = h('p', { class: 'mut small' }, 'MP3, OGG, WAV, M4A or WEBM, up to 3 MB. Short sounds work best.');
   const pick = h('input', { type: 'file', accept: 'audio/*,video/mp4,video/webm', class: 'hide', onchange: (e) => take(e.target.files[0]) });
-  const drop = h('div', { class: 'drop', tabindex: 0, onclick: () => pick.click(), onkeydown: (e) => e.key === 'Enter' && pick.click(), ondragover: (e) => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'), ondrop: (e) => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); } }, h('b', {}, 'Drop an audio file here'), h('span', { class: 'mut' }, 'or click to choose one'));
-  const take = (f) => { if (!f) return; if (f.size > 3 * 1024 * 1024) return toast('That file is over 3 MB.', true); file = f; if (!name.value) name.value = f.name.replace(/\.[^.]+$/, '').slice(0, 32); drop.replaceChildren(h('b', {}, '🎵 ' + f.name), h('span', { class: 'mut' }, `${(f.size / 1024).toFixed(0)} KB · click to change`)); };
+  const drop = h('div', { class: 'drop', tabindex: 0, onclick: () => pick.click(), onkeydown: (e) => e.key === 'Enter' && pick.click(), ondragover: (e) => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'), ondrop: (e) => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); } }, ic('upload', 'xl'), h('b', {}, 'Drop an audio file here'), h('span', { class: 'mut' }, 'or click to choose one'));
+  const take = (f) => { if (!f) return; if (f.size > 3 * 1024 * 1024) return toast('That file is over 3 MB.', true); file = f; if (!name.value) name.value = f.name.replace(/\.[^.]+$/, '').slice(0, 32); drop.replaceChildren(h('b', { class: 'row' }, ic('music', 'sm'), f.name), h('span', { class: 'mut' }, `${(f.size / 1024).toFixed(0)} KB · click to change`)); };
   const go = h('button', { class: 'btn pri', onclick: async () => {
     if (!file) return toast('Choose an audio file first.', true); if (!name.value.trim()) return toast('Give the sound a name.', true);
     go.disabled = true; go.textContent = 'Adding…';

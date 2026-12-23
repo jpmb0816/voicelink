@@ -92,7 +92,7 @@ function routes(app, hub) {
     if (st.can.includes('discord')) {
       const m = (req.bot._panelDs ||= new Map()), c = m.get(g.id); let list = c?.list;
       if (!c || req.query.fresh) { const d = await req.bot.discordSounds(g.id); list = [...d.guild, ...d.defaults]; m.set(g.id, { ts: Date.now(), list }); }
-      out.discord = list.map((s) => ({ id: s.id, name: s.name, emoji: s.emoji, own: !!s.src, locked: !!s.locked }));
+      out.discord = list.map((s) => ({ id: s.id, name: s.name, emoji: s.emoji, emojiId: s.emojiId || null, own: !!s.src, locked: !!s.locked }));
     }
     const tag = '"' + sha(JSON.stringify(out)).slice(0, 20) + '"'; res.set('ETag', tag);
     if (req.headers['if-none-match'] === tag) return res.status(304).end();

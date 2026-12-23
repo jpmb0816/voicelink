@@ -72,3 +72,8 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
 /* narrow window (down to 3 sound columns) */
 @media (max-width:700px){.voice .hint,.uname,.who .small{display:none}.acct .btn{padding:0 6px}.tabs [role=tab]{padding:10px 10px}header{gap:10px}}
 @media (max-width:560px){.bar input{max-width:none;flex:1 1 0}.bar>.btn{order:1}.chips{order:2;flex-basis:100%}.snd{height:78px}}.menu button.acc{display:flex;align-items:center;gap:8px;max-width:340px}.saved{display:flex;flex-direction:column;gap:8px}
+svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}svg.i.sm{width:14px;height:14px;vertical-align:-2px}svg.i.lg{width:24px;height:24px}svg.i.xl{width:40px;height:40px;opacity:.75}
+.snd .em{display:flex;align-items:center;justify-content:center;height:26px}.snd img.em{width:26px;height:26px;object-fit:contain}.snd span.em svg.i{color:var(--c,var(--acc));opacity:.9}
+.cell .star.on svg.i{fill:currentColor}.cell .star,.cell .pv{display:flex;align-items:center;justify-content:center}
+.tabs button,.chip,.btn{display:inline-flex;align-items:center;gap:6px}.menu button.acc{gap:10px}.guide .big{color:var(--acc);font-size:0}.drop svg.i.xl{color:var(--acc)}
+.defs{position:absolute;width:0;height:0;overflow:hidden}.menu{min-width:290px}

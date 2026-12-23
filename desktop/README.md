@@ -32,7 +32,7 @@ The app checks every step and explains what to do when one fails:
 ## How it works
 - `src/main.js` handles settings, the Discord sign-in window, the certificate check, API calls and the caches. The sign-in token stays here, encrypted with Windows (Electron `safeStorage`). The page never sees it.
 - `src/preload.js` gives the page a fixed list of calls (`window.vl`).
-- `src/index.html`, `app.js` and `app.css` are the interface, with the same look as the web panel.
+- `src/index.html`, `app.js` and `app.css` are the interface, with the same look and icons as the web panel (SVG symbols in `index.html`). A sound with a server's own emoji shows the emoji picture from Discord's CDN.
 - Server side, `server/appapi.js` serves `/api/app/*` with Bearer tokens, using the same rules as the soundboard panel inside Discord (`panel.play`).
 - Sign-in uses OAuth2 with the `identify` scope only. The server swaps the code for a token, reads who you are, revokes Discord's token at once, and then issues its own 30-day app token.
 - **Saved accounts**: `token.bin` holds the account in use; `accounts.bin` holds the token of every saved account, both encrypted with Windows. `config.json` lists their name, picture, server and bot. Switching swaps the token and server address. A token the server refuses is removed from the list.
