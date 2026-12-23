@@ -51,6 +51,28 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - Try in a real call: play several sounds quickly, watch for jumps and flicker; leave it running to confirm no more crashes (`journalctl -u voicelink -f`).
 - Ideas not done: split `public/app.js` (about 1,600 lines); automated UI test kept in the repo.
 
+### Handoff (2026-12-23): test on a Windows PC
+Everything is pushed to `main`. Nothing here has run on Windows yet; report results back (or tick these boxes).
+
+**Get it**: `git clone https://github.com/jpmb0816/voicelink.git C:\VoiceLink` (or `git pull` in an existing copy). A ZIP from GitHub also works: right-click it → Properties → **Unblock** before extracting. Do not use `C:\Program Files`.
+
+**Test list**
+- [ ] Fresh install: double-click `install.cmd` → UAC Yes → ends with "Installed." and the browser opens `https://localhost:3051`. Accept the certificate warning.
+- [ ] Create the first account (becomes admin), add a bot, join a voice room; listen, talk, play sounds (several at once), music (yt-dlp), TTS.
+- [ ] Shortcuts: desktop *VoiceLink*; Start menu → VoiceLink → *VoiceLink logs* shows the live log, *Restart VoiceLink* restarts it.
+- [ ] Settings → Apps → VoiceLink is listed; Modify runs the repair.
+- [ ] Reboot: the panel works again without signing in to Windows first (task runs at startup).
+- [ ] Crash recovery: Task Manager → end the child `node.exe` (the one running `server\index.js`) → back within seconds, noted in `data\voicelink.log`.
+- [ ] Repair: run `install.cmd` again → "already installed: repairing", same port, data kept.
+- [ ] Clean stop: play music, *Restart VoiceLink* → queue and position come back.
+- [ ] Backup restore (Admin → Backup) → the server comes back by itself.
+- [ ] Other device on the same Wi-Fi (network profile **Private**) opens `https://<pc-ip>:3051`.
+- [ ] Options: `powershell -ExecutionPolicy Bypass -File .\install.ps1 -OpenAtLogin` (panel opens at sign-in), `-Captions` (clip transcription).
+- [ ] Uninstall: *Uninstall VoiceLink* → answer **n** to delete data → task, firewall rule, shortcuts and Apps entry gone, `data\` kept. Install again → everything back. Then uninstall with **y** → `data`, `certs`, `.env` gone.
+
+**If something fails**: send the installer window text and the last 50 lines of `data\voicelink.log` (`Get-Content data\voicelink.log -Tail 50`). To see errors live: stop the task (`Stop-ScheduledTask VoiceLink` as admin) and run `npm start` in the folder.
+**Most likely problem spots**: winget missing or blocked (install *App Installer*), ffmpeg/yt-dlp not found by the task (check `FFMPEG=` / `YTDLP=` in `.env`), the S4U task needing "Log on as a batch job" on some PCs, native packages (`onnxruntime-node`, `@snazzah/davey`) on Windows on ARM.
+
 ### To do
 - [ ] Test `install.ps1` and a real call on Windows. Prepared 2026-12-23 (not run on Windows): task runs `scripts/run.js` (supervisor: restart with backoff, `data/voicelink.log` rotated at 5 MB, IPC disconnect makes the server save and exit, checked on Linux by killing child and supervisor); `-Uninstall`; Store-alias Python check; `npm run demo` uses `--demo` (no `DEMO=1` shell syntax). Installers 2026-12-23: re-run = repair (keeps port from `.env`/unit), shortcuts, Apps entry, uninstallers that ask before deleting data; Linux side syntax- and logic-checked only (not run on this Pi: it would rewrite the live unit). Check on Windows: double-click install.cmd from ZIP, repair, uninstall (keep / delete data), Apps entry, shortcuts, task survives reboot, restore restarts, `Stop-ScheduledTask` saves the queue, ffmpeg/yt-dlp paths in `.env`, onnxruntime and davey load.
 - [ ] Add CI back (removed 2026-12-18: GitHub account billing lock blocks Actions).
