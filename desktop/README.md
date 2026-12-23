@@ -36,7 +36,7 @@ The app checks every step and explains what to do when one fails:
 - Server side, `server/appapi.js` serves `/api/app/*` with Bearer tokens, using the same rules as the soundboard panel inside Discord (`panel.play`).
 - Sign-in uses OAuth2 with the `identify` scope only. The server swaps the code for a token, reads who you are, revokes Discord's token at once, and then issues its own 30-day app token.
 - **Saved accounts**: `token.bin` holds the account in use; `accounts.bin` holds the token of every saved account, both encrypted with Windows. `config.json` lists their name, picture, server and bot. Switching swaps the token and server address. A token the server refuses is removed from the list.
-- Playing from the app has no 1 s cooldown (the Discord panel keeps it); at the sound limit the person's oldest sound stops to make room.
+- Playing from the app has no cooldown (the Discord panel keeps its 1 s one; this needs server 1.3.0 or newer, so update and restart the server); at the sound limit the person's oldest sound stops to make room.
 - Every request checks access again: membership in the server, the Access list, and the voice channel. Taking access away works immediately.
 - **Caching:**
   - Sound lists are saved per bot and server, and checked with an ETag, so the server usually answers 304. They are shown at once and still shown when the server is offline.

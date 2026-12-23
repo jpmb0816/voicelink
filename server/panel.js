@@ -66,7 +66,7 @@ async function play(bot, i, can, key, { spam } = {}) { // spam: desktop app, rap
     if (s.selfMute) throw new Error('The bot is muted.');
   };
   ready();
-  const cd = (bot._panelCd ||= new Map()), now = Date.now(); if (now - (cd.get(i.user.id) || 0) < (spam ? 120 : COOLDOWN)) throw new Error('Slow down a little.'); cd.set(i.user.id, now);
+  const cd = (bot._panelCd ||= new Map()), now = Date.now(); if (!spam && now - (cd.get(i.user.id) || 0) < COOLDOWN) throw new Error('Slow down a little.'); cd.set(i.user.id, now);
   let file, name;
   if (disc) {
     const find = (l) => l.find((x) => String(x.id) === id), d = find(await discordList(bot, i.guildId)) || find(await discordList(bot, i.guildId, true)); if (!d) throw new Error('That sound no longer exists.');

@@ -56,7 +56,7 @@ setInterval(async () => {
 async function play(key, name, el) {
   el?.classList.add('hit'); setTimeout(() => el?.classList.remove('hit'), 300);
   const r = await vl.play(S.g, key);
-  if (r.error) { toast(r.error, true); if (['samevoice', 'botvoice'].includes(r.code)) { const p = $('.voice'); p?.classList.add('shake'); setTimeout(() => p?.classList.remove('shake'), 500); } if (['noaccess', 'notmember', 'standby'].includes(r.code)) loadMe(); }
+  if (r.error) { if (/^Slow down/.test(r.error)) return; /* an older server's 1 s cooldown: the next click plays */ toast(r.error, true); if (['samevoice', 'botvoice'].includes(r.code)) { const p = $('.voice'); p?.classList.add('shake'); setTimeout(() => p?.classList.remove('shake'), 500); } if (['noaccess', 'notmember', 'standby'].includes(r.code)) loadMe(); }
 }
 let ctx, cur; async function preview(s) { // play on this PC only
   try { cur?.stop(); } catch {}
