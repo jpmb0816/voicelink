@@ -96,17 +96,18 @@ function header() {
     h('button', { onclick: async () => { await vl.clearCache(); await loadSounds(true); render(); toast('Cache cleared'); } }, 'Clear saved sounds'),
     h('button', { onclick: async () => { await vl.signOut(); boot(); } }, 'Sign out'));
   return h('header', {},
-    h('div', { class: 'row' }, avatar(S.me.bot.avatar, S.me.bot.name), h('div', {}, h('b', {}, S.me.bot.name), h('div', { class: 'small ' + (S.me.bot.online ? 'ok' : 'bad') }, S.me.bot.online ? 'Online' : 'Offline'))),
-    gs.length > 1 ? h('select', { class: 'guild', 'aria-label': 'Server', onchange: (e) => pickGuild(e.target.value) }, gs.map((g) => h('option', { value: g.id, selected: g.id === S.g }, g.name))) : gs[0] ? h('div', { class: 'gname row' }, avatar(gs[0].icon, gs[0].name, 'av sm'), gs[0].name) : null,
-    h('div', { class: 'voice' }), h('div', { class: 'grow' }),
-    h('div', { class: 'acct' }, h('button', { class: 'btn ghost', 'aria-label': 'Account', onclick: (e) => { e.stopPropagation(); menu.classList.toggle('hide'); } }, avatar(u.avatar, u.name), u.name), menu));
+    h('div', { class: 'row who' }, avatar(S.me.bot.avatar, S.me.bot.name), h('div', { class: 'ell' }, h('b', { class: 'ell' }, S.me.bot.name), h('div', { class: 'small ' + (S.me.bot.online ? 'ok' : 'bad') }, S.me.bot.online ? 'Online' : 'Offline'))),
+    gs.length > 1 ? h('select', { class: 'guild', 'aria-label': 'Server', onchange: (e) => pickGuild(e.target.value) }, gs.map((g) => h('option', { value: g.id, selected: g.id === S.g }, g.name))) : gs[0] ? h('div', { class: 'gname row', title: gs[0].name }, avatar(gs[0].icon, gs[0].name, 'av sm'), h('span', { class: 'ell' }, gs[0].name)) : null,
+    h('div', { class: 'grow' }),
+    h('div', { class: 'acct' }, h('button', { class: 'btn ghost', 'aria-label': 'Account', onclick: (e) => { e.stopPropagation(); menu.classList.toggle('hide'); } }, avatar(u.avatar, u.name), h('span', { class: 'uname ell' }, u.name)), menu));
 }
 document.addEventListener('click', () => $('.menu')?.classList.add('hide'));
 function paintVoice() {
   const el = $('.voice'); if (!el) return; const v = S.st?.voice;
   if (!v) return el.replaceChildren();
-  const [cls, text] = !v.bot ? ['grey', `${S.me.bot.name} is not in a voice channel`] : v.same ? ['good', `You and ${S.me.bot.name} are in 🔊 ${v.bot.name}`] : v.me ? ['amber', `You are in 🔊 ${v.me.name}. Join 🔊 ${v.bot.name} to play`] : ['amber', `Join 🔊 ${v.bot.name} to play sounds`];
-  el.className = 'voice ' + cls; el.title = 'Sounds play in the bot\'s voice channel. You must be in it too.'; el.replaceChildren(h('i', {}), text);
+  const [cls, text] = !v.bot ? ['grey', `${S.me.bot.name} is not in a voice channel. Bring it in with /vl join.`] : v.same ? ['good', `Ready: you and ${S.me.bot.name} are in 🔊 ${v.bot.name}`] : v.me ? ['amber', `You are in 🔊 ${v.me.name}. Join 🔊 ${v.bot.name} to play.`] : ['amber', `Join 🔊 ${v.bot.name} in Discord to play.`];
+  el.className = 'voice ' + cls; el.title = text + '\nSounds play in the bot\'s voice channel; you must be in it too.';
+  el.replaceChildren(...[h('i', {}), h('span', { class: 'ell grow' }, text), ['board', 'discord'].includes(S.tab) && h('span', { class: 'hint' }, 'Right-click a sound to preview')].filter(Boolean));
 }
 function body() {
   const m = h('main', {});
@@ -125,8 +126,9 @@ function body() {
   [btn('Check again', loadMe, 'pri'), btn('Use another Discord account', async () => { await vl.switchAccount(); boot(); })])), m;
   const tabs = [['board', 'Soundboard', can('sounds')], ['discord', 'Discord sounds', can('discord')], ['add', 'Add sound', can('upload')], ['help', 'Help', true]].filter((t) => t[2]);
   if (!tabs.find((t) => t[0] === S.tab)) S.tab = tabs[0][0];
+  m.append(h('div', { class: 'voice' }));
   m.append(h('nav', { class: 'tabs', role: 'tablist' }, tabs.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(S.tab === k), class: S.tab === k ? 'on' : '', onclick: () => setTab(k) }, l)),
-    h('div', { class: 'grow' }), ['board', 'discord'].includes(S.tab) ? btn('Stop my sounds', () => vl.stop(S.g), 'sm danger') : null));
+    h('div', { class: 'grow' }), ['board', 'discord'].includes(S.tab) ? h('button', { class: 'btn sm danger', title: 'Stop the sounds you started', onclick: () => vl.stop(S.g) }, '■ Stop') : null));
   m.append(S.tab === 'add' ? addTab() : S.tab === 'help' ? helpTab() : boardTab(S.tab === 'discord'));
   return m;
 }
@@ -153,7 +155,6 @@ function boardTab(dc) {
   const search = h('input', { type: 'search', placeholder: 'Search sounds  ( / )', value: S.q, 'aria-label': 'Search sounds', oninput: (e) => { S.q = e.target.value; fill(); } });
   return h('section', { class: 'board' },
     h('div', { class: 'bar' }, search, h('div', { class: 'chips' }, chips.map(([k, l]) => h('button', { class: 'chip' + (S.board === k ? ' on' : ''), onclick: () => { S.board = k; render(); } }, l))), h('button', { class: 'btn icon sm ghost', title: 'Refresh', 'aria-label': 'Refresh', onclick: async () => { await loadSounds(true); render(); toast('Updated'); } }, '⟳')),
-    S.st?.voice && !S.st.voice.same ? h('div', { class: 'note warn slim' }, S.st.voice.bot ? `To play, join 🔊 ${S.st.voice.bot.name} in Discord (the bot's voice channel). Right-click or ▶ previews on this PC.` : `${S.me.bot.name} is not in a voice channel. Ask someone to bring it in (/vl join), then join the same channel.`) : null,
     grid);
 }
 function addTab() {

@@ -118,7 +118,7 @@ for (const [k, fn] of Object.entries(handlers)) ipcMain.handle(k, (e, ...a) => f
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
-  win = new BrowserWindow({ width: 1100, height: 760, minWidth: 720, minHeight: 520, title: 'VoiceLink Soundboard', backgroundColor: '#0e1014', icon: path.join(__dirname, 'icon.png'),
+  win = new BrowserWindow({ width: 1100, height: 760, minWidth: 480 /* 3 sound columns */, minHeight: 520, title: 'VoiceLink Soundboard', backgroundColor: '#0e1014', icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true } });
   win.webContents.setWindowOpenHandler(({ url }) => { handlers.open(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
