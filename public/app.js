@@ -1384,10 +1384,10 @@ const ACC = { // permission -> icon, name, what it allows
   upload: ['plus', 'Add sounds', 'Add custom sounds from the VoiceLink desktop app.'],
 };
 const VL_CMDS = [
-  ['Voice', [['join [channel]', 'Join a voice channel'], ['move <channel>', 'Move the bot'], ['leave', 'Disconnect'], ['mute', 'Mute or unmute the bot'], ['deafen', 'Deafen or undeafen the bot'], ['follow [user]', 'Follow someone; empty = stop']]],
-  ['Audio', [['tts <text> [lang]', 'Speak text'], ['music <query>', 'Pick a song from results (Music player)'], ['skip', 'Next song (Music player)'], ['pause', 'Pause or resume (Music player)'], ['replay [n]', 'Play a recent sound again'], ['stop', 'Stop everything']]],
+  ['Voice', [['join [channel]', 'Join a voice channel'], ['move <channel>', 'Move the bot'], ['leave', 'Disconnect'], ['mute', 'Mute or unmute the bot'], ['deafen', 'Deafen or undeafen the bot'], ['follow [user]', 'Follow someone; empty = stop'], ['nick [name]', 'Bot nickname here; empty = reset'], ['status', 'Where the bot is and what is playing'], ['help', 'Commands you can use (everyone)']]],
+  ['Audio', [['tts <text> [lang]', 'Speak text'], ['music <query>', 'Pick a song from results (Music player)'], ['skip', 'Next song (Music player)'], ['pause', 'Pause or resume (Music player)'], ['replay [n]', 'Play a recent sound again'], ['stop', 'Stop everything'], ['volume <kind> <percent>', 'Master, TTS or sounds volume']]],
   ['Music (Music player access)', [['/music play [query]', 'Play a song, link or playlist; empty = resume'], ['/music pause | resume', 'Pause or resume'], ['/music next | previous', 'Skip or go back'], ['/music nowplaying', 'Current song with control buttons'], ['/music queue | shuffle | clear', 'See, shuffle or clear the queue'], ['/music remove <position>', 'Remove one song'], ['/music repeat [mode]', 'Off, queue or this song'], ['/music volume <0-150>', 'Music volume'], ['/music seek <m:ss>', 'Jump in the song'], ['/music stop', 'Stop music and clear the queue']]],
-  ['Soundboard', [['sounds', 'Open your private soundboard'], ['soundpanel', 'Post a button that opens it (managers)']]],
+  ['Soundboard', [['sound <name>', 'Play one custom sound (type to search)'], ['sounds', 'Open your private soundboard'], ['soundpanel', 'Post a button that opens it (managers)']]],
   ['Recording', [['clip [seconds]', 'Save and post the last moments'], ['recordme <allow>', 'Choose if you may be recorded (everyone)']]],
   ['Access (managers)', [['allow <user> [access]', 'Give access'], ['deny <user> [access]', 'Take access away'], ['perms', 'Show who has access']]],
 ];

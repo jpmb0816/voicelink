@@ -33,6 +33,12 @@ const CMD = new SlashCommandBuilder().setName('vl').setDescription('VoiceLink bo
   .addSubcommand((s) => s.setName('perms').setDescription('List who can use /vl and the soundboard'))
   .addSubcommand((s) => s.setName('sounds').setDescription('Open your private soundboard'))
   .addSubcommand((s) => s.setName('soundpanel').setDescription('Post a button here that opens the soundboard'))
+  .addSubcommand((s) => s.setName('sound').setDescription('Play one custom sound').addStringOption((o) => o.setName('name').setDescription('Sound name').setRequired(true).setAutocomplete(true).setMaxLength(40)))
+  .addSubcommand((s) => s.setName('volume').setDescription('Set a volume (music: /music volume)').addStringOption((o) => o.setName('kind').setDescription('Which volume').setRequired(true).addChoices({ name: 'Master (everything)', value: 'master' }, { name: 'TTS', value: 'tts' }, { name: 'Sounds', value: 'sfx' }))
+    .addIntegerOption((o) => o.setName('percent').setDescription('0 to 150').setRequired(true).setMinValue(0).setMaxValue(150)))
+  .addSubcommand((s) => s.setName('nick').setDescription('Set the bot nickname here (empty = reset)').addStringOption((o) => o.setName('name').setDescription('Nickname').setMaxLength(32)))
+  .addSubcommand((s) => s.setName('status').setDescription('Where the bot is and what is playing'))
+  .addSubcommand((s) => s.setName('help').setDescription('List the commands you can use'))
   .toJSON();
 
 class Bot {
@@ -111,18 +117,19 @@ class Bot {
       // A linked device already runs this bot: step back instead of joining voice (server/peers.js).
       const other = require('./peers').runningElsewhere(c.user.id)[0]; if (other && !this.standby) this.enterStandby(null, null, other.name);
       try { const app = await c.application.fetch(); this.owners = new Set(app.owner?.members ? [...app.owner.members.keys()] : [app.owner?.id]); } catch {}
-      for (const g of c.guilds.cache.values()) g.commands.set([CMD, musiccmd.CMD]).catch(() => {});
+      for (const g of c.guilds.cache.values()) g.commands.set([CMD, musiccmd.CMD]).catch((e) => this.log(`Could not register slash commands in ${g.name}: ${e.message}`));
       this.emitGuilds();
       const extra = this.pendingJoin; this.pendingJoin = null; if (extra && !this.standby) this.rejoinAll(extra, 'Take over');
       if (this.settings.autoRejoin !== false && !this.standby) for (const [gid, cid] of Object.entries(this.settings.voice || {})) if (c.guilds.cache.get(gid)?.channels.cache.has(cid) && !this.sessions.get(gid)?.channelId) this.autoJoin(gid, cid, 0);
     });
-    c.on('guildCreate', (g) => { g.commands.set([CMD, musiccmd.CMD]).catch(() => {}); this.emitGuilds(); });
+    c.on('guildCreate', (g) => { g.commands.set([CMD, musiccmd.CMD]).catch((e) => this.log(`Could not register slash commands in ${g.name}: ${e.message}`)); this.emitGuilds(); });
     c.on('guildDelete', (g) => { this.sessions.get(g.id)?.cleanup(); this.emitGuilds(); });
     c.on('raw', (p) => { try { this.onRaw(p); } catch (e) { this.log(`Device check: ${e.message}`); } }); // before discord.js handles it
     c.on('voiceStateUpdate', (o, n) => this.onVoice(o, n));
     c.on('channelUpdate', (o, n) => n.guild && this.emitRoom(n.guild.id));
     c.on('messageCreate', (m) => { if (m.guild) this.hub.toChatWatchers(this, m.guild.id, m.channelId, () => ({ t: 'chat', m: this.msg(m) })); }); // only sent to panels that have this chat open
     c.on('interactionCreate', (i) => !this.standby && i.isStringSelectMenu() && i.customId === 'vlyt' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music' }, () => this.onPick(i)).catch((e) => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
+    c.on('interactionCreate', (i) => !this.standby && i.isAutocomplete() && i.commandName === 'vl' && this.onAutocomplete(i).catch(() => {}));
     c.on('interactionCreate', (i) => !this.standby && i.isButton() && i.customId.startsWith('vlmu:') && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music.' + i.customId.slice(5) }, () => musiccmd.onButton(this, i)).catch((e) => this.log(`Music buttons: ${e.message}`)));
     c.on('interactionCreate', (i) => !this.standby && i.isChatInputCommand() && i.commandName === 'music' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music.' + i.options.getSubcommand(false) }, () => musiccmd.onCommand(this, i)).catch((e) => (e.code === 40060 ? this.sawElsewhere() : i[i.deferred || i.replied ? 'followUp' : 'reply']({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {}))));
     c.on('interactionCreate', (i) => !this.standby && i.isMessageComponent() && i.customId.startsWith('vlsb:') && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.sounds' }, () => panel.onComponent(this, i)).catch((e) => this.log(`Soundboard panel: ${e.message}`)));
@@ -323,6 +330,25 @@ class Bot {
   emitGuilds() { this.hub.toBot(this.id, { t: 'guilds', list: this.guilds() }); }
 
   // ---- slash commands ----
+  async onAutocomplete(i) { // /vl sound name: custom sounds matching what was typed
+    if (!i.guild || !access.access(this, i).has('sounds')) return i.respond([]);
+    const t = String(i.options.getFocused() || '').trim().slice(0, 40).replace(/[%_\\]/g, '\\$&');
+    return i.respond(q("SELECT id,name FROM sounds WHERE bot_id=? AND name LIKE ? ESCAPE '\\' ORDER BY name COLLATE NOCASE LIMIT 25").all(this.id, `%${t}%`).map((r) => ({ name: r.name.slice(0, 100), value: 'c' + r.id })));
+  }
+  statusText(s) {
+    const pc = (v) => Math.round((v ?? 1) * 100) + '%', m = s.musicState(), ch = s.channelId && this.client?.channels.cache.get(s.channelId);
+    return [ch ? `In **${ch.name}**${s.selfMute ? ' · muted' : ''}${s.selfDeaf ? ' · deafened' : ''}` : 'Not in a voice channel.',
+      s.follow ? `Following <@${s.follow}>` : null, s.playing ? `Playing: ${s.playing.label}` : null,
+      m ? `Music: ${m.paused ? 'paused' : 'playing'} **${m.label}** (${m.queue.length} up next)` : 'Music: nothing playing',
+      `Volume: master ${pc(s.mixer?.masterVol)} · TTS ${pc(s.mixer?.ttsVol)} · sounds ${pc(s.mixer?.sfxVol)} · music ${pc(s.mixer?.musicVol)}`].filter(Boolean).join('\n');
+  }
+  helpText(a) {
+    const L = [['commands', '**/vl** join · move · leave · mute · deafen · follow · tts · replay · stop · clip · volume · nick · status'],
+      ['music', '**/music** play · pause · resume · next · previous · stop · nowplaying · queue · shuffle · repeat · volume · seek · remove · clear (also /vl music · skip · pause)'],
+      ['sounds', '**/vl sound** <name> plays one custom sound; **/vl sounds** opens your soundboard'], ['discord', '**/vl sounds** → Discord sounds tab'],
+      ['admin', '**/vl** allow · deny · perms · soundpanel (managers)']].filter(([k]) => a.has(k)).map(([, t]) => t);
+    return (L.length ? L.join('\n') : 'You have no VoiceLink access here yet. Ask a server manager (`/vl allow`).') + '\n**/vl recordme** and **/vl help** are open to everyone.';
+  }
   allowed(i) {
     const a = access.access(this, i); return a.has('admin') ? 'admin' : a.has('commands') ? 'user' : null;
   }
@@ -332,6 +358,12 @@ class Bot {
     const lvl = this.allowed(i), sub = i.options.getSubcommand();
     if (sub === 'recordme') { const on = i.options.getBoolean('allow'); require('./clips').optOut(this.sess(i.guildId), i.user.id, !on, true, i.user.username); return eph(on ? 'Your voice can be recorded.' : 'Your voice will not be recorded from now on. Clips already saved are not changed.'); } // open to everyone
     if (sub === 'sounds') return panel.open(this, i); // has its own permissions
+    if (sub === 'help') return eph(this.helpText(access.access(this, i)));
+    if (sub === 'sound') { // custom sound by name: same checks as the sound panel (Custom sounds access, same voice channel)
+      const v = i.options.getString('name'), row = (/^c\d+$/.test(v) && q('SELECT id,name FROM sounds WHERE id=? AND bot_id=?').get(Number(v.slice(1)), this.id)) || q('SELECT id,name FROM sounds WHERE bot_id=? AND name=? COLLATE NOCASE').get(this.id, v.trim());
+      if (!row) return eph('No custom sound with that name. Start typing to pick one.');
+      await panel.play(this, i, access.access(this, i), 'c' + row.id); return eph(`Playing ${row.name}.`);
+    }
     if (['music', 'skip', 'pause'].includes(sub)) { if (!access.access(this, i).has('music')) return eph('You do not have Music player access.'); } // music has its own permission
     else if (!lvl) return eph('You are not allowed to use this bot.');
     const s = this.sess(i.guildId), by = `${i.user.username} (Discord)`;
@@ -379,6 +411,10 @@ class Bot {
         return i.editReply({ content: `${sub === 'allow' ? 'Allowed' : 'Removed'} <@${u.id}>: ${list.map((a) => access.LABEL[a]).join(', ')}.`, allowedMentions: { parse: [] } });
       }
       case 'soundpanel': return panel.post(i);
+      case 'volume': { const k = i.options.getString('kind'), p = i.options.getInteger('percent'), key = { master: 'masterVol', tts: 'ttsVol', sfx: 'sfxVol' }[k];
+        s.mixer[key] = p / 100; s.emitQueue(); this.log(`${by} set ${{ master: 'master', tts: 'TTS', sfx: 'sound' }[k]} volume to ${p}%`); return eph(`${{ master: 'Master', tts: 'TTS', sfx: 'Sound' }[k]} volume ${p}%.`); }
+      case 'nick': { const n = (i.options.getString('name') || '').trim(); await this.setNick(i.guildId, n, by); return eph(n ? `Nickname set to ${n}.` : 'Nickname reset.'); }
+      case 'status': return eph(this.statusText(s));
       case 'perms': return eph(access.list(this, i.guildId).map((g) => `**${access.LABEL[g.key]}**: ${g.users.map((u) => `<@${u.id}>`).join(', ') || 'nobody'}`).join('\n').slice(0, 1900) + '\nThe bot owner and server managers always have access.');
     }
   }

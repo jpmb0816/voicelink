@@ -55,9 +55,11 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
   - WebSocket `replay` with an index no longer in Recent threw a raw TypeError; now a clear message.
   - Checked and fine: rights checks on every WebSocket action, desktop app API auth and board ownership, error handlers on all ffmpeg / yt-dlp / python processes, no paths built from request input.
 
+- [x] Missing Discord commands (compared with web panel actions): added `/vl sound <name>` (autocomplete over custom sounds, same checks as the sound panel via `panel.play`), `/vl volume <master|tts|sfx>`, `/vl nick`, `/vl status`, `/vl help` (shows only what the caller can use; open to everyone). `/vl` now has 24 of Discord's 25 subcommands: put new ones under `/music` or a new top-level command. Registration errors are logged instead of swallowed. Not added on purpose: member moderation (Discord has it), schedules and clip editing (panel only).
+
 **Handoff / to check in Discord**
 - Access tab shows **Music player**; a member with only Music player can use `/music` but gets refused on `/vl join`.
-- `/music` shows up (restart Discord if not). Try play with a name, a link and a playlist; nowplaying buttons; seek 1:30; volume 50.
+- `/music` shows up (restart Discord if not). Try `/vl sound` (type part of a name), `/vl status`, `/vl help` as a member with few rights, `/vl nick` (bot needs Change Nickname). Try play with a name, a link and a playlist; nowplaying buttons; seek 1:30; volume 50.
 - A schedule with action Music → Play, and Stop all audio.
 
 ### Now (2026-12-23, evening): first real Windows install + desktop soundboard app
@@ -366,6 +368,7 @@ Multi-account web panel to run Discord bots in voice channels: hear the room liv
 ## Discord slash commands (/vl ...)
 - join [channel], leave, move <channel>, mute, deafen, tts <text> [lang], follow <user>, stop
 - allow <user|role>, deny <user|role>, perms (list)
+- 2026-12-25: `/vl sound <name>`, volume, nick, status, help
 - 2026-12-25: separate `/music` command (play, pause, resume, next, previous, stop, nowplaying, queue, shuffle, repeat, volume, seek, remove, clear)
 - Who can use them: bot owner's linked Discord ID, server admins, and users/roles granted via allow (stored per server)
 

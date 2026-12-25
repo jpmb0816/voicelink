@@ -77,7 +77,8 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 - Account → **Signed-in devices** (sign out one or all others) and **Two-factor login** (any authenticator app, 8 recovery codes). Admins can reset 2FA.
 
 ## Discord commands
-`/vl join|move|leave|mute|deafen|tts|stop|replay|music|skip|pause|clip|recordme|follow|allow|deny|perms|sounds|soundpanel`
+`/vl join|move|leave|mute|deafen|tts|stop|replay|music|skip|pause|clip|recordme|follow|allow|deny|perms|sounds|soundpanel|sound|volume|nick|status|help`
+- `/vl sound <name>` plays one custom sound (type to search; needs *Custom sounds* and the same voice channel as the bot). `/vl volume <master|tts|sounds> <0-150>`, `/vl nick [name]` (empty resets), `/vl status` (channel, what plays, volumes). `/vl help` lists only the commands you can use and is open to everyone.
 
 `/music play [query]|pause|resume|next|previous|stop|nowplaying|queue|shuffle|repeat [mode]|volume <0-150>|seek <m:ss>|remove <position>|clear`
 - `/music play` takes a song name (plays the top result), a YouTube link or playlist, or a Spotify link; with no text it resumes. `/vl music` still shows a list of results to pick from.
@@ -128,6 +129,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 - Discord voice uses DAVE end-to-end encryption via `@snazzah/davey`; Discord changes to it may need a package update.
 
 ## Recent changes
+- **2026-12-25 (commands)**: new `/vl sound` (autocomplete), `/vl volume`, `/vl nick`, `/vl status`, `/vl help`. Slash command registration errors now show in the bot log.
 - **2026-12-25 (server fixes)**: a song that fails to load is no longer repeated in a fast loop (repeat one / queue); music stops after 3 failed songs in a row. A Spotify song that cannot be looked up skips to the next one instead of stopping the queue. Playlist and Spotify messages show how many songs were really added when the queue is full. Music keeps its place after a Discord reconnect.
 - **2026-12-25 (UI check)**: phone header: the bot settings button sits at the right edge again; soundboard sort list no longer cuts off its text ("Name A–Z").
 - **2026-12-25**: `/music` slash command with play, pause, resume, next, previous, stop, now playing (with control buttons), queue, shuffle, repeat, volume, seek, remove and clear. New **Music player** access permission, separate from *Commands*. Music controls in the API (`music` action, new **Music** key permission) and in **Schedules** (music, stop all audio). The bot now retries joining voice after a restart (5 tries over about 4 minutes) instead of giving up on the first network error.
