@@ -55,7 +55,7 @@ div.av{justify-content:center;gap:0}
 .main{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
 .hdr{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);min-height:60px;flex-wrap:wrap}
 .hdr .title{display:flex;align-items:center;gap:10px;min-width:0}
-.hdr select{width:auto;min-width:170px;max-width:260px}
+.hdr select{width:auto;min-width:170px;max-width:260px}.hdr>.btn:last-child:not(.menubtn){margin-left:auto}
 .viewers{display:flex;gap:6px;flex-wrap:wrap}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:99px;background:var(--p2);border:1px solid var(--line);font-size:12px;max-width:220px}
 .chip.self{border-color:rgba(123,108,255,.5)}
@@ -229,7 +229,7 @@ progress{height:6px;border:0;border-radius:3px;background:var(--p3);accent-color
 #side{scrollbar-gutter:stable}.duckbox label{white-space:nowrap;flex:none}.duckbox .row{min-height:22px}
 .player .tnum,.vols .tnum{min-width:34px;text-align:center;flex:none;font-variant-numeric:tabular-nums}
 #side .meter{width:100%}.meter div{height:100%;background:var(--acc)}details summary{cursor:pointer;font-weight:600}
-.laybar{display:flex;flex-direction:column;gap:6px}.laybar .row>*{min-width:0}.laybar select{min-height:0;height:32px;padding:0 8px;font-size:13px}.laybar .row>.btn:last-child{flex:none}
+.laybar{display:flex;flex-direction:column;gap:6px}.laybar .row>*{min-width:0}.laybar select{min-height:0;height:32px;padding:0 8px;font-size:13px}.laybar .row>.btn:last-child{flex:none}.laybar .row>select{flex:none;width:auto;max-width:60%}
 .arr{cursor:grab;user-select:none;-webkit-user-select:none}.arr .dsplay{cursor:inherit}.dscard.arr{border-style:dashed}.arr.drag{cursor:grabbing;opacity:.6;outline:2px solid var(--acc)}
 .dhandle{display:grid;place-items:center;width:36px;height:36px;color:var(--mut);touch-action:none;flex:none}.dscard .dhandle{position:absolute;top:0;right:0}
 .dsrm{top:auto;bottom:2px;left:2px;min-height:0;width:26px;height:24px;padding:0}

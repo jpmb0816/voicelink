@@ -44,6 +44,9 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - [x] Small leak: `/vl music` search results were kept per user forever; capped at 100 users.
 - [x] Service worker cache `vl-v5`; `npm test` has a music-controls test (15 pass).
 
+- [x] UI check (headless Chromium on `--demo`, 1366×800 and 390×844, every tab): no script errors, broken images, layout shifts or sideways page scroll; panel ready in about 0.1 s after sign-in. Fixed: phone header settings button was not right-aligned (`.viewers` spacer is hidden on phones); sort list in the soundboard layout bar was squeezed and cut its text. Service worker cache `vl-v6`.
+- Not a bug: `dsounds` returns 400 "Server not found" in demo mode only (the demo bot has no real Discord server); the panel shows the message and retries when the Sounds tab is opened again.
+
 **Handoff / to check in Discord**
 - Access tab shows **Music player**; a member with only Music player can use `/music` but gets refused on `/vl join`.
 - `/music` shows up (restart Discord if not). Try play with a name, a link and a playlist; nowplaying buttons; seek 1:30; volume 50.
