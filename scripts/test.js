@@ -28,6 +28,14 @@ function wav(sec = 0.3, hz = 660) { // a short sine tone, so no sample file is n
 (async () => {
   let bot, token, db, guild;
   // ---- server ----
+  await t('music controls (/music, buttons, API, schedules)', async () => {
+    const m = require('../server/musiccmd'), L = [], s = { channelId: '1', music: { label: 'A', dur: 200 }, musicQ: [{ label: 'B' }, { label: 'C' }], repeat: 'off', mixer: { musicVol: 1, musicClip: () => ({ paused: false, played: 0 }) }, bot: { log: () => {} },
+      musicCtl: (x) => L.push(x.do), emitQueue() {}, stopMusic() { this.music = null; }, musicState() { return { label: 'A', repeat: this.repeat, dur: 200, pos: 0, paused: false, vol: 1, queue: ['B', 'C'] }; } };
+    ok(m.CMD.toJSON().options.length <= 25, 'too many subcommands'); ok(m.secs('1:30') === 90 && m.secs('x') === null, 'time parse');
+    ok(await m.control(s, 'pause', null, 't') === 'Paused.' && await m.control(s, 'volume', 50, 't') === 'Music volume 50%.' && /Removed: C/.test(await m.control(s, 'remove', 2, 't')), 'controls');
+    ok(await m.control(s, 'repeat', 'one', 't') === 'Repeat: this song.' && s.repeat === 'one', 'repeat'); ok(L.join() === 'pause,vol,remove', L.join());
+    await m.control(s, 'nope').then(() => { throw new Error('bad action accepted'); }, () => {});
+  });
   await t('panel page loads with security headers', async () => { const r = await req('GET', '/'); ok(r.status === 200, `status ${r.status}`); ok(r.headers.get('x-content-type-options') === 'nosniff', 'no nosniff header'); ok(/content-security-policy/i.test([...r.headers.keys()].join()), 'no CSP'); });
   await t('config endpoint', async () => { const r = await req('GET', '/api/config'); ok(r.status === 200 && 'registration' in r.json); });
   await t('API refuses a POST from another site (CSRF)', async () => { const r = await req('POST', '/api/login', { body: { username: 'x', password: 'y' }, origin: false }); ok(r.status === 403, `status ${r.status}`); });

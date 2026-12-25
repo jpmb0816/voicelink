@@ -2,12 +2,16 @@
 // Who may use a bot from Discord: per person, per permission, kept here only (no Discord roles).
 const { PermissionFlagsBits: P } = require('discord.js');
 const { db, q, getSetting, setSetting } = require('./db');
-const ACCESS = ['commands', 'sounds', 'discord', 'upload'], LABEL = { commands: 'Commands', sounds: 'Custom sounds', discord: 'Discord sounds', upload: 'Add sounds' };
+const ACCESS = ['commands', 'music', 'sounds', 'discord', 'upload'], LABEL = { commands: 'Commands', music: 'Music player', sounds: 'Custom sounds', discord: 'Discord sounds', upload: 'Add sounds' };
 db.exec('CREATE TABLE IF NOT EXISTS access_users(bot_id INTEGER REFERENCES bots(id) ON DELETE CASCADE, guild_id TEXT, user_id TEXT, access TEXT, PRIMARY KEY(bot_id, guild_id, user_id, access))');
 const put = (botId, gid, uid, a) => q('INSERT OR IGNORE INTO access_users(bot_id,guild_id,user_id,access) VALUES(?,?,?,?)').run(botId, gid, uid, a);
 if (!getSetting('access_v1')) { // once: people allowed before keep their access (cmd_perms is no longer used)
   for (const r of q("SELECT * FROM cmd_perms WHERE type='user'").all()) for (const a of r.access ? r.access.split(',') : ['commands']) if (ACCESS.includes(a)) put(r.bot_id, r.guild_id, r.target, a);
   setSetting('access_v1', 1);
+}
+if (!getSetting('access_v2')) { // once: music became its own permission; people with Commands keep music
+  for (const r of q("SELECT * FROM access_users WHERE access='commands'").all()) put(r.bot_id, r.guild_id, r.user_id, 'music');
+  setSetting('access_v2', 1);
 }
 
 const same = (v) => String(v || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();

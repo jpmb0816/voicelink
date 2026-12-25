@@ -1285,7 +1285,7 @@ async function loadSched() { if (!can('schedule')) return; try { S.sched = await
 const fmtWhen = (ts) => new Date(ts).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 function actLabel(x) {
   const p = x.params, ch = S.room?.channels.find((c) => c.id === p.channel)?.name;
-  return { join: `Join ${ch || 'channel'}`, leave: 'Leave voice', tts: `Say "${(p.text || '').slice(0, 40)}"`, sound: `Play ${S.sounds.find((z) => z.id === p.id)?.name || 'sound'}`, mute: p.on ? 'Mute bot' : 'Unmute bot', deafen: p.on ? 'Deafen bot' : 'Undeafen bot' }[x.action] || x.action;
+  return { join: `Join ${ch || 'channel'}`, leave: 'Leave voice', tts: `Say "${(p.text || '').slice(0, 40)}"`, sound: `Play ${S.sounds.find((z) => z.id === p.id)?.name || 'sound'}`, mute: p.on ? 'Mute bot' : 'Unmute bot', deafen: p.on ? 'Deafen bot' : 'Undeafen bot', stop: 'Stop all audio', music: p.do === 'play' ? `Play music: ${(p.value || '').slice(0, 40)}` : p.do === 'volume' ? `Music volume ${p.value}%` : `Music: ${MUSIC_L[p.do] || p.do}` }[x.action] || x.action;
 }
 function schedPanel() {
   if (!can('schedule')) return h('div', { class: 'empty' }, ic('lock'), "You don't have permission to manage schedules.");
@@ -1317,12 +1317,15 @@ function schedModal() {
     st.action === 'join' ? h('label', { class: 'f' }, 'Channel', h('select', { onchange: (e) => { st.params.channel = e.target.value; } }, chans.map((c, i) => { if (!st.params.channel && !i) st.params.channel = c.id; return h('option', { value: c.id, selected: c.id === st.params.channel }, c.name); }))) : null,
     st.action === 'tts' ? h('div', { class: 'col' }, h('textarea', { maxlength: 500, placeholder: 'Text to say', value: st.params.text || '', oninput: (e) => { st.params.text = e.target.value; } }), h('div', { class: 'seg' }, [['auto', 'Auto'], ['en', 'English'], ['tl', 'Tagalog'], ['taglish', 'Taglish']].map(([k, l]) => h('button', { class: st.params.lang === k ? 'on' : '', onclick: () => { st.params.lang = k; drawP(); } }, l)))) : null,
     st.action === 'sound' ? (S.sounds.length ? h('label', { class: 'f' }, 'Sound', h('select', { onchange: (e) => { st.params.id = +e.target.value; } }, S.sounds.map((z, i) => { if (!st.params.id && !i) st.params.id = z.id; return h('option', { value: z.id, selected: z.id === st.params.id }, z.name); }))) : h('p', { class: 'small mut' }, 'Upload a sound first.')) : null,
-    st.action === 'mute' ? onoff('on', 'Mute', 'Unmute') : st.action === 'deafen' ? onoff('on', 'Deafen', 'Undeafen') : null);
+    st.action === 'mute' ? onoff('on', 'Mute', 'Unmute') : st.action === 'deafen' ? onoff('on', 'Deafen', 'Undeafen') : null,
+    st.action === 'music' ? h('div', { class: 'col' }, h('label', { class: 'f' }, 'Do', h('select', { onchange: (e) => { st.params.do = e.target.value; st.params.value = st.params.do === 'volume' ? '100' : ''; drawP(); } }, Object.entries(MUSIC_L).map(([k, l]) => { st.params.do = st.params.do || 'play'; return h('option', { value: k, selected: k === st.params.do }, l); }))),
+      st.params.do === 'play' ? h('input', { type: 'text', maxlength: 200, placeholder: 'Song, artist, YouTube or Spotify link', value: st.params.value || '', oninput: (e) => { st.params.value = e.target.value; } })
+      : st.params.do === 'volume' ? h('label', { class: 'f' }, 'Volume %', h('input', { type: 'number', min: 0, max: 150, value: st.params.value || '100', oninput: (e) => { st.params.value = e.target.value; } })) : null) : null);
   drawWhen(); drawP(); if (!S.sounds.length) loadSounds();
   const close = modal('New schedule', h('div', { class: 'col' }, h('label', { class: 'f' }, 'Name', name),
     h('div', { class: 'seg' }, [['weekly', 'Repeat weekly'], ['once', 'Once']].map(([k, l]) => h('button', { class: st.kind === k ? 'on' : '', onclick: (e) => { st.kind = k; e.currentTarget.parentNode.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget)); drawWhen(); } }, l))),
     whenBox, h('p', { class: 'small mut' }, `Time zone: ${TZ}`),
-    h('label', { class: 'f' }, 'Action', h('select', { onchange: (e) => { st.action = e.target.value; drawP(); } }, [['join', 'Join channel'], ['leave', 'Leave voice'], ['tts', 'Say text (TTS)'], ['sound', 'Play sound'], ['mute', 'Mute / unmute bot'], ['deafen', 'Deafen / undeafen bot']].map(([v, l]) => h('option', { value: v }, l)))),
+    h('label', { class: 'f' }, 'Action', h('select', { onchange: (e) => { st.action = e.target.value; drawP(); } }, [['join', 'Join channel'], ['leave', 'Leave voice'], ['tts', 'Say text (TTS)'], ['sound', 'Play sound'], ['mute', 'Mute / unmute bot'], ['deafen', 'Deafen / undeafen bot'], ['music', 'Music'], ['stop', 'Stop all audio']].map(([v, l]) => h('option', { value: v }, l)))),
     pBox, err),
     [h('button', { class: 'btn', onclick: () => close() }, 'Cancel'), h('button', { class: 'btn pri', onclick: async (e) => {
       err.textContent = ''; e.currentTarget.disabled = true; const btn = e.currentTarget;
@@ -1331,7 +1334,8 @@ function schedModal() {
     } }, 'Save')]);
 }
 S.integ = null;
-const SCOPE_L = { chat: 'Room chat', tts: 'TTS', sound: 'Soundboard', move: 'Join / leave', self: 'Mute / deafen bot' };
+const SCOPE_L = { chat: 'Room chat', tts: 'TTS', sound: 'Soundboard', move: 'Join / leave', self: 'Mute / deafen bot', music: 'Music' };
+const MUSIC_L = { play: 'Play a song', pause: 'Pause', resume: 'Resume', next: 'Next song', stop: 'Stop music', shuffle: 'Shuffle queue', volume: 'Set volume' };
 async function loadInteg() { if (S.role !== 'owner') return; try { S.integ = await api(`/bots/${S.botId}/integrations`); if (S.tab === 'integ') renderSide(); } catch (e) { errT(e); } }
 const copyBtn = (text) => h('button', { class: 'btn icon sm', 'aria-label': 'Copy', title: 'Copy', onclick: () => navigator.clipboard.writeText(text).then(() => toast('Copied')).catch(() => toast('Copy failed', true)) }, ic('copy', 'sm'));
 function secretModal(title, label, value, extra) {
@@ -1373,14 +1377,16 @@ function hookModal() {
 const RIGHT_L = { listen: 'Listen', chat: 'Room chat', talk: 'Talk (mic)', tts: 'TTS', sound: 'Soundboard', move: 'Join / move / leave', self: 'Mute, deafen, nickname', moderate: 'Moderate members', follow: 'Follow users', schedule: 'Schedules', record: 'Record & clips' };
 const RIGHT_D = { listen: 'Hear the voice room', chat: 'Read and send room chat', talk: 'Speak through the bot', tts: 'Send text-to-speech', sound: 'Play and upload sounds', move: 'Control where the bot is', self: 'Bot mute, deafen and nickname', moderate: 'Server mute, move, disconnect people', follow: 'Make the bot follow someone', schedule: 'Create and run schedules', record: 'Record everyone, edit, download and delete clips' };
 const ACC = { // permission -> icon, name, what it allows
-  commands: ['list', 'Commands', 'All /vl commands: join, leave, TTS, music, stop and more.'],
+  commands: ['list', 'Commands', 'All /vl commands: join, leave, TTS, stop and more (not music).'],
+  music: ['music', 'Music player', 'Only music: /music, the player buttons, /vl music, skip and pause.'],
   sounds: ['music', 'Custom sounds', 'Play your custom soundboards from the private panel in Discord.'],
   discord: ['lock', 'Discord sounds', 'Play Discord soundboard sounds, locked ones too.'],
   upload: ['plus', 'Add sounds', 'Add custom sounds from the VoiceLink desktop app.'],
 };
 const VL_CMDS = [
   ['Voice', [['join [channel]', 'Join a voice channel'], ['move <channel>', 'Move the bot'], ['leave', 'Disconnect'], ['mute', 'Mute or unmute the bot'], ['deafen', 'Deafen or undeafen the bot'], ['follow [user]', 'Follow someone; empty = stop']]],
-  ['Audio', [['tts <text> [lang]', 'Speak text'], ['music <query>', 'Search and play music'], ['skip', 'Next song'], ['pause', 'Pause or resume music'], ['replay [n]', 'Play a recent sound again'], ['stop', 'Stop everything']]],
+  ['Audio', [['tts <text> [lang]', 'Speak text'], ['music <query>', 'Pick a song from results (Music player)'], ['skip', 'Next song (Music player)'], ['pause', 'Pause or resume (Music player)'], ['replay [n]', 'Play a recent sound again'], ['stop', 'Stop everything']]],
+  ['Music (Music player access)', [['/music play [query]', 'Play a song, link or playlist; empty = resume'], ['/music pause | resume', 'Pause or resume'], ['/music next | previous', 'Skip or go back'], ['/music nowplaying', 'Current song with control buttons'], ['/music queue | shuffle | clear', 'See, shuffle or clear the queue'], ['/music remove <position>', 'Remove one song'], ['/music repeat [mode]', 'Off, queue or this song'], ['/music volume <0-150>', 'Music volume'], ['/music seek <m:ss>', 'Jump in the song'], ['/music stop', 'Stop music and clear the queue']]],
   ['Soundboard', [['sounds', 'Open your private soundboard'], ['soundpanel', 'Post a button that opens it (managers)']]],
   ['Recording', [['clip [seconds]', 'Save and post the last moments'], ['recordme <allow>', 'Choose if you may be recorded (everyone)']]],
   ['Access (managers)', [['allow <user> [access]', 'Give access'], ['deny <user> [access]', 'Take access away'], ['perms', 'Show who has access']]],
@@ -1422,7 +1428,7 @@ function accessPanel() {
     h('div', { class: 'col' }, h('b', {}, `Access in ${S.room?.guild.name || 'this server'}`), h('p', { class: 'small mut' }, 'Choose who can use this bot from Discord. The bot owner and members with Manage Server always have full access.')),
     h('div', { class: 'row accbtns' }, own ? h('button', { class: 'btn pri', onclick: () => grantModal() }, ic('plus', 'sm'), 'Give access') : null,
       own && all.length ? h('button', { class: 'btn' + (ASEL ? ' pri' : ''), 'aria-pressed': String(!!ASEL), onclick: () => { ASEL = ASEL ? null : new Set(); renderSide(); } }, ic('check', 'sm'), ASEL ? 'Cancel' : 'Select') : null,
-      h('button', { class: 'btn', onclick: () => modal('Discord commands', h('div', { class: 'col' }, VL_CMDS.map(([t, l]) => h('div', { class: 'sec' }, h('b', {}, t), l.map(([c, d]) => h('div', { class: 'cmdrow' }, h('code', {}, '/vl ' + c), h('span', { class: 'small mut' }, d))))))) }, ic('list', 'sm'), 'Commands')),
+      h('button', { class: 'btn', onclick: () => modal('Discord commands', h('div', { class: 'col' }, VL_CMDS.map(([t, l]) => h('div', { class: 'sec' }, h('b', {}, t), l.map(([c, d]) => h('div', { class: 'cmdrow' }, h('code', {}, (c[0] === '/' ? '' : '/vl ') + c), h('span', { class: 'small mut' }, d))))))) }, ic('list', 'sm'), 'Commands')),
     ASEL ? h('div', { class: 'row selbar' }, h('button', { class: 'btn sm', onclick: () => { const every = all.every((x) => ASEL.has(x)); ASEL = new Set(every ? [] : all); renderSide(); } }, all.every((x) => ASEL.has(x)) ? 'Select none' : 'Select all'),
       h('span', { class: 'grow small mut' }, `${ASEL.size} selected`),
       h('button', { class: 'btn sm danger fill', disabled: !ASEL.size, onclick: () => run([...ASEL].map((x) => x.split(':')), `Remove ${ASEL.size} access ${ASEL.size === 1 ? 'entry' : 'entries'}?`) }, ic('trash', 'sm'), 'Remove')) : null,

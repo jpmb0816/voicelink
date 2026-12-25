@@ -67,7 +67,7 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 - Recording can be turned off per server or per person. Anyone can run `/vl recordme allow:False` to never be recorded; only they can undo it. Only owners have the `record` right until they grant it.
 
 ## Schedules
-**Schedules** tab: once or weekly, in your time zone. Actions: join, leave, TTS, sound, mute, deafen. Owners can set auto-leave after N minutes alone.
+**Schedules** tab: once or weekly, in your time zone. Actions: join, leave, TTS, sound, mute, deafen, music (play a song, pause, resume, next, stop, shuffle, set volume), stop all audio. Owners can set auto-leave after N minutes alone.
 
 ## Accounts, sharing and permissions
 - Admin: allow new accounts, require approval, approve, disable, delete or promote accounts.
@@ -78,13 +78,18 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 
 ## Discord commands
 `/vl join|move|leave|mute|deafen|tts|stop|replay|music|skip|pause|clip|recordme|follow|allow|deny|perms|sounds|soundpanel`
-- Allowed for the Discord app owner, members with Manage Server, and people given access with `/vl allow` or in the panel's **Access** tab. Access is per person and per permission: *Commands*, *Custom sounds*, *Discord sounds*. It is stored in VoiceLink; Discord roles are not used. Tick several people to give access in one go; **Select** removes many entries at once. `recordme` is open to everyone.
+
+`/music play [query]|pause|resume|next|previous|stop|nowplaying|queue|shuffle|repeat [mode]|volume <0-150>|seek <m:ss>|remove <position>|clear`
+- `/music play` takes a song name (plays the top result), a YouTube link or playlist, or a Spotify link; with no text it resumes. `/vl music` still shows a list of results to pick from.
+- `/music nowplaying` posts the current song with buttons: ⏮ ⏯ ⏭ ⏹ 🔀 🔁 🔉 🔊 ↻. Anyone with *Music player* access can press them.
+- Needs the separate **Music player** access (Access tab, or `/vl allow access:Music player`). It covers only music: `/music`, the buttons, and `/vl music|skip|pause`. *Commands* no longer includes music; people who had *Commands* before were given *Music player* once, so nobody lost access. Bot owners and server managers always have it.
+- Allowed for the Discord app owner, members with Manage Server, and people given access with `/vl allow` or in the panel's **Access** tab. Access is per person and per permission: *Commands*, *Music player*, *Custom sounds*, *Discord sounds*, *Add sounds*. It is stored in VoiceLink; Discord roles are not used. Tick several people to give access in one go; **Select** removes many entries at once. `recordme` is open to everyone.
 - **Soundboard inside Discord**: `/vl sounds` opens a private panel (only you see it) with all *Custom* or *Discord* sounds in one scroll, grouped and coloured by board. `/vl soundpanel` posts a button that opens it for anyone with access. Sound access does not give access to other commands. Users must be in the bot's voice channel; sounds from different people play together.
 - `/vl clip [seconds]` posts the last moments as MP3 (clip mode must be on; bot needs Attach Files).
 
 ## API and webhooks (API tab, owner only)
 - API keys are shown once, can be limited to certain actions, 60 requests/min per key.
-  `POST /api/v1/bots/ID/actions` with `Authorization: Bearer vlk_...` and JSON `{"action":"tts","guild":"SERVER_ID","text":"Hello"}`. Actions: tts, sound (id or name), join, leave, mute, deafen, stop, chat. Status: `GET /api/v1/bots/ID/status`.
+  `POST /api/v1/bots/ID/actions` with `Authorization: Bearer vlk_...` and JSON `{"action":"tts","guild":"SERVER_ID","text":"Hello"}`. Actions: tts, sound (id or name), join, leave, mute, deafen, stop, chat, music. Music (key needs the **Music** permission): `{"action":"music","guild":"SERVER_ID","do":"play","query":"song or link"}`; `do` is play, pause, resume, next, prev, stop, shuffle, repeat (value off/all/one), volume (value 0-150), seek (value seconds or m:ss), remove (value = position), clear, now, queue. The reply has `message` and `music`. Status: `GET /api/v1/bots/ID/status` (now includes `music`).
 - Webhooks POST `{event, bot, ts, data}` with `X-VoiceLink-Signature: sha256=HMAC(secret, body)`. Events: member.join/leave, bot.join/leave, control.takeover, command, schedule.run. Webhooks may call local addresses (e.g. Home Assistant): only add URLs you trust.
 
 ## Admin
@@ -123,6 +128,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 - Discord voice uses DAVE end-to-end encryption via `@snazzah/davey`; Discord changes to it may need a package update.
 
 ## Recent changes
+- **2026-12-25**: `/music` slash command with play, pause, resume, next, previous, stop, now playing (with control buttons), queue, shuffle, repeat, volume, seek, remove and clear. New **Music player** access permission, separate from *Commands*. Music controls in the API (`music` action, new **Music** key permission) and in **Schedules** (music, stop all audio). The bot now retries joining voice after a restart (5 tries over about 4 minutes) instead of giving up on the first network error.
 - **2026-12-23 (1.3.0)**: Windows soundboard app: **saved accounts** with fast switching (menu at the top right, or Ctrl+Shift+A): every Discord account you sign in with stays saved with its server and bot, so switching takes one click and no new Discord sign-in. Rapid clicks now play (no 1 s cooldown in the app; at the sound limit your oldest sound makes room). The app knows when the bot is paused because it runs on another device (1.2.0) and says where. Real icons in the app (the web panel's set) instead of text symbols; sounds that use a server's own emoji show its picture, and sounds without an emoji show a music or speaker icon.
 - **2026-12-23 (1.2.0)**: one bot, several devices. A server that sees its bot in voice from another device (Discord tells which session) steps back instead of fighting, which stops the bot from leaving and rejoining voice over and over; the panel says where the bot is in use and offers **Take over here**. Devices have a name and ID. **Linked devices** (pairing code, over the home network or Tailscale): see each other's bots, take over stops the bot on the other device, and copy all data either way. **Profiles**: separate sets of bots and data on one server, switch in Admin. Guide: [docs/SETUP.md, 5c](docs/SETUP.md#5c-several-devices-and-profiles).
 - **2026-12-23**: Windows tray icon (`scripts/tray.ps1`): server status and uptime, start / stop / restart, links for this PC and other devices, log, folder, and settings (start the server with Windows, show the icon at sign-in, open the panel at sign-in, notifications), Copy Tailscale link. New guide for friends in other homes (online with Tailscale Funnel / Cloudflare Tunnel / VPS, or Tailscale on every computer): docs/SETUP.md 5b, the panel's Admin → Let friends connect (links with copy buttons, certificate check), the soundboard app's sign-in and Help. Behind a local proxy with `TRUST_PROXY`, the public address in `X-Forwarded-Host` passes the same-origin check. Releases: Pi/Linux server tarball, Windows server setup, Windows soundboard app. **VoiceLink.exe** (desktop and Start menu) starts the server, the tray icon and the panel; the tray's Quit stops the server. The server no longer starts with Windows unless that setting (or `install.ps1 -AutoStart`) is on, and the installer no longer starts it (`-Start` or the setup's Finish page does).

@@ -33,6 +33,22 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
 
 ## 2. Pending
+### Now (2026-12-25): music commands + review pass
+**Done**
+- [x] `/music` slash command (`server/musiccmd.js`, registered next to `/vl`): play [query] (top result, YouTube link or playlist, Spotify; empty = resume), pause, resume, next, previous, stop, nowplaying, queue, shuffle, repeat [mode], volume, seek, remove, clear. Own access permission **Music player** (`music` in `access_users`), separate from *Commands*; it also guards the `vlyt` picker and `/vl music|skip|pause`. One-time migration `access_v2` gave it to everyone who had *Commands*. Old `/vl music|skip|pause` kept.
+- [x] `/music nowplaying` posts a public player with buttons (`vlmu:*`): prev, play/pause, next, stop, shuffle, repeat, volume -/+10, refresh. Each press checks access.
+- [x] One shared `control()` used by Discord, the API and schedules, so they behave the same.
+- [x] API: `music` action and **Music** key scope (existing keys do not have it: edit or make a new key). `/status` now returns `music`.
+- [x] Schedules: new actions **Music** (play a song, pause, resume, next, stop, shuffle, set volume) and **Stop all audio**. Web panel form and labels updated.
+- [x] Bug: auto-rejoin after a restart tried once, so a boot-time DNS error (`EAI_AGAIN` seen in the audit log) or voice timeout left the bot out of voice. Now retries 5 times (5 s to 120 s), stops if the channel is gone or someone else moved the bot.
+- [x] Small leak: `/vl music` search results were kept per user forever; capped at 100 users.
+- [x] Service worker cache `vl-v5`; `npm test` has a music-controls test (15 pass).
+
+**Handoff / to check in Discord**
+- Access tab shows **Music player**; a member with only Music player can use `/music` but gets refused on `/vl join`.
+- `/music` shows up (restart Discord if not). Try play with a name, a link and a playlist; nowplaying buttons; seek 1:30; volume 50.
+- A schedule with action Music → Play, and Stop all audio.
+
 ### Now (2026-12-23, evening): first real Windows install + desktop soundboard app
 First real Windows 11 install (task, port 3051) and the desktop app, tested on a real Discord bot.
 
@@ -203,6 +219,7 @@ Known behaviour
 | `server/access.js` | Who may use a bot from Discord (per person and permission), unique bot names |
 | `server/panel.js` | Soundboard panel inside Discord |
 | `server/boards.js` | Boards, favourites, copying, entrance sounds |
+| `server/musiccmd.js` | `/music` command, now-playing buttons, shared music controls (API, schedules) |
 | `server/music.js`, `spotify.js` | YouTube search and streaming; Spotify links to song names |
 | `server/sfx.js`, `tts.js` | Sound import; neural voices |
 | `server/vad.js`, `models/silero_vad.onnx` | Speech detection |
@@ -241,7 +258,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 
 ## 8. API
 - Desktop app: `/api/app/` bots, login, logout, me, state, sounds (ETag), file/:sid, play, stop, sounds (POST upload). `Authorization: Bearer vla_...`, issued after Discord OAuth2. Owner side: `GET/PUT /api/bots/:id/app`.
-- Public: `POST /api/v1/bots/ID/actions` and `GET /api/v1/bots/ID/status` with `Authorization: Bearer vlk_...`. Actions: tts, sound, join, leave, mute, deafen, stop, chat.
+- Public: `POST /api/v1/bots/ID/actions` and `GET /api/v1/bots/ID/status` with `Authorization: Bearer vlk_...`. Actions: tts, sound, join, leave, mute, deafen, stop, chat, music (`do` + `query`/`value`, scope `music`).
 - Webhook events: member.join / leave, bot.join / leave, control.takeover, command, schedule.run. Signed with HMAC-SHA256.
 - Page (login cookie): `/api/bots/:id/` + sounds, boards, entrances, clips, schedules, shares, settings, audit, transcript, integrations; `/api/admin/`, `/api/music/`, `/api/tts/`, `/api/sfx/`, `/api/stt/model`.
 - List every route: `grep -nE "app\.(get|post|put|patch|delete)\(" server/*.js`. Clip routes start with the `B` prefix in `clips.js`.
@@ -338,6 +355,7 @@ Multi-account web panel to run Discord bots in voice channels: hear the room liv
 ## Discord slash commands (/vl ...)
 - join [channel], leave, move <channel>, mute, deafen, tts <text> [lang], follow <user>, stop
 - allow <user|role>, deny <user|role>, perms (list)
+- 2026-12-25: separate `/music` command (play, pause, resume, next, previous, stop, nowplaying, queue, shuffle, repeat, volume, seek, remove, clear)
 - Who can use them: bot owner's linked Discord ID, server admins, and users/roles granted via allow (stored per server)
 
 ## Audio path

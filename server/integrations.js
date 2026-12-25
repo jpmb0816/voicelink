@@ -6,7 +6,7 @@ const express = require('express');
 const { q, enc, dec, DATA } = require('./db');
 const { limited } = require('./auth');
 
-const SCOPES = ['chat', 'tts', 'sound', 'move', 'self'];
+const SCOPES = ['chat', 'tts', 'sound', 'move', 'self', 'music'];
 const EVENTS = ['member.join', 'member.leave', 'bot.join', 'bot.leave', 'control.takeover', 'command', 'schedule.run'];
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -99,7 +99,7 @@ function v1(hub) {
   const h = (fn) => (req, res) => Promise.resolve().then(() => fn(req, res)).catch((e) => res.status(e.status || 400).json({ error: e.message }));
   r.get('/bots/:id/status', h((req, res) => {
     const { b, gid, s } = pick(req), room = b.room(gid), ch = room?.channels.find((c) => c.id === s.channelId);
-    res.json({ guild: gid, channel: ch ? { id: ch.id, name: ch.name, members: ch.members.map((m) => ({ id: m.id, name: m.name, bot: m.bot, speaking: m.speaking })) } : null, selfMute: s.selfMute, selfDeaf: s.selfDeaf, playing: s.playing?.label || null, queue: s.queue.length });
+    res.json({ guild: gid, channel: ch ? { id: ch.id, name: ch.name, members: ch.members.map((m) => ({ id: m.id, name: m.name, bot: m.bot, speaking: m.speaking })) } : null, selfMute: s.selfMute, selfDeaf: s.selfDeaf, playing: s.playing?.label || null, queue: s.queue.length, music: s.musicState() });
   }));
   r.post('/bots/:id/actions', h(async (req, res) => {
     const { b, gid, s } = pick(req), a = String(req.body?.action || ''), by = `API key "${req.key.name}"`;
@@ -116,8 +116,9 @@ function v1(hub) {
       case 'mute': need('self'); inCh(); s.setSelf({ mute: req.body.on !== false }, by); break;
       case 'deafen': need('self'); inCh(); s.setSelf({ deaf: req.body.on !== false }, by); break;
       case 'stop': if (!req.key.scopes.some((x) => x === 'tts' || x === 'sound')) need('tts'); s.stopAudio(by); break;
+      case 'music': { need('music'); const msg = await require('./musiccmd').control(s, str(req.body.do, 12), req.body.query ?? req.body.value, by); return res.json({ ok: true, message: msg, music: s.musicState() }); }
       case 'chat': { need('chat'); const t = str(req.body.text, 2000); if (!t) throw new Error('"text" is required.'); await b.sendChat(gid, t, by); break; }
-      default: throw new Error('Unknown action. Use: tts, sound, join, leave, mute, deafen, stop, chat.');
+      default: throw new Error('Unknown action. Use: tts, sound, join, leave, mute, deafen, stop, chat, music.');
     }
     res.json({ ok: true });
   }));

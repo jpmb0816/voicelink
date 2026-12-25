@@ -145,7 +145,7 @@ Leave the window open while you use it. To keep it running with auto-restart and
 3. Click **Add bot**, paste the token from step 2.4 and confirm. The token is stored encrypted and never shown again.
 4. Open **Bot settings → Invite to a server → Open invite link**, pick your server and click **Authorize**. The link asks for: View Channels, Send Messages, Read Message History, Attach Files, Connect, Speak, Use Voice Activity, Mute / Deafen / Move Members and Change Nickname. You can untick the moderation ones if you don't need them.
 5. Pick the server and a voice room in the panel and click **Join**. Click **Listen** to hear the room and the mic button to talk.
-6. In Discord, type `/vl` to see the bot's commands. If they don't show yet, wait a minute or restart Discord.
+6. In Discord, type `/vl` (bot control) or `/music` (music player) to see the bot's commands. If they don't show yet, wait a minute or restart Discord.
 
 Check your Discord server lets the bot use voice: it needs **Connect** and **Speak** in the rooms it joins, and **Use Soundboard** (usually on for everyone) to play Discord's own sounds.
 
@@ -325,7 +325,7 @@ Run only one copy at a time: if the service or task is running, `npm start` fail
 | Bot shows offline / "invalid token" | Reset the token in the portal (**Bot → Reset Token**) and paste the new one in **Bot settings** |
 | Chat shows no message text | Turn on **Message Content Intent** (portal → Bot), save, restart VoiceLink |
 | Bot can't join a room | Give it **Connect** and **Speak** in that room. A bot can be in only one room per server |
-| `/vl` commands missing | Wait about a minute, restart Discord. Make sure the bot was invited with the link from **Bot settings** |
+| `/vl` or `/music` commands missing | Wait about a minute, restart Discord. Make sure the bot was invited with the link from **Bot settings** |
 | YouTube search or play fails | Update yt-dlp, restart |
 | No sound at all | Check ffmpeg is installed (`ffmpeg -version`); on Windows set `FFMPEG=` in `.env` to its full path |
 | Windows: "running scripts is disabled" | Use `install.cmd`, or the full command `powershell -ExecutionPolicy Bypass -File .\install.ps1`. If the files came from a ZIP: right-click the ZIP → Properties → **Unblock** before extracting |

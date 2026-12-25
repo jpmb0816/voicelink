@@ -7,6 +7,7 @@ const { q } = require('./db');
 const integ = require('./integrations');
 const audit = require('./audit');
 const panel = require('./panel');
+const musiccmd = require('./musiccmd');
 const access = require('./access');
 
 const CMD = new SlashCommandBuilder().setName('vl').setDescription('VoiceLink bot control')
@@ -26,9 +27,9 @@ const CMD = new SlashCommandBuilder().setName('vl').setDescription('VoiceLink bo
   .addSubcommand((s) => s.setName('replay').setDescription('Replay a recent phrase or sound').addIntegerOption((o) => o.setName('n').setDescription('1 = most recent').setMinValue(1).setMaxValue(15)))
   .addSubcommand((s) => s.setName('follow').setDescription('Follow a user between channels (empty = stop)').addUserOption((o) => o.setName('user').setDescription('User')))
   .addSubcommand((s) => s.setName('allow').setDescription('Give a user access to /vl or the soundboard').addUserOption((o) => o.setName('target').setDescription('User').setRequired(true))
-    .addStringOption((o) => o.setName('access').setDescription('What to allow (default: commands)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' }, { name: 'Add sounds (desktop app)', value: 'upload' })))
+    .addStringOption((o) => o.setName('access').setDescription('What to allow (default: commands)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Music player (/music)', value: 'music' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' }, { name: 'Add sounds (desktop app)', value: 'upload' })))
   .addSubcommand((s) => s.setName('deny').setDescription('Take access away from a user').addUserOption((o) => o.setName('target').setDescription('User').setRequired(true))
-    .addStringOption((o) => o.setName('access').setDescription('What to remove (default: everything)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' }, { name: 'Add sounds (desktop app)', value: 'upload' })))
+    .addStringOption((o) => o.setName('access').setDescription('What to remove (default: everything)').addChoices({ name: 'Commands (/vl)', value: 'commands' }, { name: 'Music player (/music)', value: 'music' }, { name: 'Custom sounds', value: 'sounds' }, { name: 'Discord sounds (locked too)', value: 'discord' }, { name: 'Add sounds (desktop app)', value: 'upload' })))
   .addSubcommand((s) => s.setName('perms').setDescription('List who can use /vl and the soundboard'))
   .addSubcommand((s) => s.setName('sounds').setDescription('Open your private soundboard'))
   .addSubcommand((s) => s.setName('soundpanel').setDescription('Post a button here that opens the soundboard'))
@@ -110,18 +111,20 @@ class Bot {
       // A linked device already runs this bot: step back instead of joining voice (server/peers.js).
       const other = require('./peers').runningElsewhere(c.user.id)[0]; if (other && !this.standby) this.enterStandby(null, null, other.name);
       try { const app = await c.application.fetch(); this.owners = new Set(app.owner?.members ? [...app.owner.members.keys()] : [app.owner?.id]); } catch {}
-      for (const g of c.guilds.cache.values()) g.commands.set([CMD]).catch(() => {});
+      for (const g of c.guilds.cache.values()) g.commands.set([CMD, musiccmd.CMD]).catch(() => {});
       this.emitGuilds();
       const extra = this.pendingJoin; this.pendingJoin = null; if (extra && !this.standby) this.rejoinAll(extra, 'Take over');
-      if (this.settings.autoRejoin !== false && !this.standby) for (const [gid, cid] of Object.entries(this.settings.voice || {})) if (c.guilds.cache.get(gid)?.channels.cache.has(cid) && !this.sessions.get(gid)?.channelId) audit.als.run({ source: 'system', actor: 'auto-rejoin' }, () => this.sess(gid).join(cid, 'Auto-rejoin after restart')).catch((e) => this.log(`Auto-rejoin failed: ${e.message}`));
+      if (this.settings.autoRejoin !== false && !this.standby) for (const [gid, cid] of Object.entries(this.settings.voice || {})) if (c.guilds.cache.get(gid)?.channels.cache.has(cid) && !this.sessions.get(gid)?.channelId) this.autoJoin(gid, cid, 0);
     });
-    c.on('guildCreate', (g) => { g.commands.set([CMD]).catch(() => {}); this.emitGuilds(); });
+    c.on('guildCreate', (g) => { g.commands.set([CMD, musiccmd.CMD]).catch(() => {}); this.emitGuilds(); });
     c.on('guildDelete', (g) => { this.sessions.get(g.id)?.cleanup(); this.emitGuilds(); });
     c.on('raw', (p) => { try { this.onRaw(p); } catch (e) { this.log(`Device check: ${e.message}`); } }); // before discord.js handles it
     c.on('voiceStateUpdate', (o, n) => this.onVoice(o, n));
     c.on('channelUpdate', (o, n) => n.guild && this.emitRoom(n.guild.id));
     c.on('messageCreate', (m) => { if (m.guild) this.hub.toChatWatchers(this, m.guild.id, m.channelId, () => ({ t: 'chat', m: this.msg(m) })); }); // only sent to panels that have this chat open
     c.on('interactionCreate', (i) => !this.standby && i.isStringSelectMenu() && i.customId === 'vlyt' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music' }, () => this.onPick(i)).catch((e) => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {})));
+    c.on('interactionCreate', (i) => !this.standby && i.isButton() && i.customId.startsWith('vlmu:') && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music.' + i.customId.slice(5) }, () => musiccmd.onButton(this, i)).catch((e) => this.log(`Music buttons: ${e.message}`)));
+    c.on('interactionCreate', (i) => !this.standby && i.isChatInputCommand() && i.commandName === 'music' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.music.' + i.options.getSubcommand(false) }, () => musiccmd.onCommand(this, i)).catch((e) => (e.code === 40060 ? this.sawElsewhere() : i[i.deferred || i.replied ? 'followUp' : 'reply']({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {}))));
     c.on('interactionCreate', (i) => !this.standby && i.isMessageComponent() && i.customId.startsWith('vlsb:') && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.sounds' }, () => panel.onComponent(this, i)).catch((e) => this.log(`Soundboard panel: ${e.message}`)));
     c.on('interactionCreate', (i) => !this.standby && i.isChatInputCommand() && i.commandName === 'vl' && audit.als.run({ source: 'discord', actor: `${i.user.username} (${i.user.id})`, action: 'cmd.' + i.options.getSubcommand(false) }, () => this.onCommand(i)).catch((e) => (e.code === 40060 ? this.sawElsewhere() : i[i.deferred || i.replied ? 'followUp' : 'reply']({ content: e.message, flags: MessageFlags.Ephemeral }).catch(() => {}))));
     c.on('error', (e) => this.log(`Client error: ${e.message}`));
@@ -196,7 +199,7 @@ class Bot {
       .map((c) => ({ id: c.id, name: c.name, cat: c.parent?.name || '', send: c.permissionsFor(me).has(P.SendMessages) })); }
   async chatHistory(gid, ch) { const s = this.sessions.get(gid); if (!ch && !s?.channelId) return []; const c = ch ? this.tchan(gid, ch) : this.vchan(gid, s.channelId); const ms = await c.messages.fetch({ limit: 50 }); return [...ms.values()].reverse().map((m) => this.msg(m)); }
   async onPick(i) {
-    if (!i.guild || !this.allowed(i)) return i.reply({ content: 'You are not allowed to use this bot.', flags: MessageFlags.Ephemeral });
+    if (!i.guild || !access.access(this, i).has('music')) return i.reply({ content: 'You do not have Music player access.', flags: MessageFlags.Ephemeral });
     const s = this.sess(i.guildId), v = this._yt?.get(i.user.id)?.[Number(i.values[0])];
     if (!v) return i.update({ content: 'Search expired. Run /vl music again.', components: [] });
     if (!s.channelId) return i.update({ content: 'Bot is not in a voice channel.', components: [] });
@@ -251,6 +254,16 @@ class Bot {
       });
     }
     await V.entersState(conn, V.VoiceConnectionStatus.Ready, 20e3).catch(() => { throw new Error('Voice connection timed out.'); });
+  }
+  // Startup rejoin: retry with backoff (network or Discord voice is often not ready right after boot).
+  autoJoin(gid, cid, n) {
+    const D = [5, 15, 30, 60, 120], s = this.sess(gid);
+    audit.als.run({ source: 'system', actor: 'auto-rejoin' }, () => s.join(cid, 'Auto-rejoin after restart')).catch((e) => {
+      if (s.conn && !s.channelId) { s.conn.destroy(); s.conn = null; }
+      const last = n >= D.length - 1 || /not found/i.test(e.message);
+      this.log(`Auto-rejoin failed: ${e.message}${last ? '' : ` Trying again in ${D[n]} s.`}`);
+      if (!last) setTimeout(() => { if (this.status === 'online' && !this.standby && !this.stopping && !s.channelId && this.settings.voice?.[gid] === cid) this.autoJoin(gid, cid, n + 1); }, D[n] * 1000);
+    });
   }
   rejoin(s, cid, n) {
     const D = [3, 10, 30, 60, 120];
@@ -319,7 +332,8 @@ class Bot {
     const lvl = this.allowed(i), sub = i.options.getSubcommand();
     if (sub === 'recordme') { const on = i.options.getBoolean('allow'); require('./clips').optOut(this.sess(i.guildId), i.user.id, !on, true, i.user.username); return eph(on ? 'Your voice can be recorded.' : 'Your voice will not be recorded from now on. Clips already saved are not changed.'); } // open to everyone
     if (sub === 'sounds') return panel.open(this, i); // has its own permissions
-    if (!lvl) return eph('You are not allowed to use this bot.');
+    if (['music', 'skip', 'pause'].includes(sub)) { if (!access.access(this, i).has('music')) return eph('You do not have Music player access.'); } // music has its own permission
+    else if (!lvl) return eph('You are not allowed to use this bot.');
     const s = this.sess(i.guildId), by = `${i.user.username} (Discord)`;
     this.emitEvent('command', { guildId: i.guildId, userId: i.user.id, user: i.user.username, command: sub });
     if (['allow', 'deny', 'perms', 'soundpanel'].includes(sub) && lvl !== 'admin') return eph('Only the bot owner or server managers can do this.');
@@ -349,7 +363,7 @@ class Bot {
         const pl = qq.match(/[?&]list=([\w-]{12,64})/); if (pl) { const r = await s.addYTPlaylist(pl[1], true); this.log(`${by} played YouTube playlist: ${r.name}`); return i.editReply(`Playlist: ${r.name} — ${r.count} songs added.`); }
         const yl = qq.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/))([\w-]{11})/); if (yl) { s.enqueue({ yt: yl[1], label: 'YouTube video', add: true }); return i.editReply('Added the YouTube link.'); }
         const r = await require('./music').search(qq); if (!r.length) return i.editReply('No results.');
-        this._yt = this._yt || new Map(); this._yt.set(i.user.id, r);
+        this._yt = this._yt || new Map(); this._yt.delete(i.user.id); this._yt.set(i.user.id, r); if (this._yt.size > 100) this._yt.delete(this._yt.keys().next().value);
         const mm = (d) => d ? ` · ${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, '0')}` : '';
         const menu = new StringSelectMenuBuilder().setCustomId('vlyt').setPlaceholder('Pick a song').addOptions(r.map((v, n) => ({ label: v.title.slice(0, 100) || 'Untitled', description: (v.channel + mm(v.dur)).slice(0, 100) || undefined, value: String(n) })));
         return i.editReply({ content: s.music ? 'Pick a song to add to the queue:' : 'Pick a song to play:', components: [new ActionRowBuilder().addComponents(menu)] });
