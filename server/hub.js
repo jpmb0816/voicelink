@@ -127,7 +127,7 @@ class Hub {
       case 'member': need('moderate'); ctl(); return b.memberAction(gid, str(m.user, 25), str(m.action, 10), m.action === 'move' ? str(m.value, 25) : !!m.value, by);
       case 'tts': { need('tts'); ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); const text = str(m.text, 500).trim(); if (!text) throw new Error('Type something.');
         s.enqueue({ text, lang: str(m.lang, 10), voice: str(m.voice, 64), rate: m.rate, label: text.slice(0, 60) }); b.log(`${by} queued TTS`); return; }
-      case 'replay': { ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); const h = s.history[Number(m.i)]; need(h && h.text ? 'tts' : 'sound'); s.replay(Number(m.i)); b.log(`${by} replayed ${h.label}`); return; }
+      case 'replay': { ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); const h = s.history[Number(m.i)]; if (!h) throw new Error('That item is no longer in Recent.'); need(h.text ? 'tts' : 'sound'); s.replay(Number(m.i)); b.log(`${by} replayed ${h.label}`); return; }
       case 'forget': { // clear recent: one item, or all of a kind
         if (m.k === 'tts' || m.k === 'music') { need(m.k === 'tts' ? 'tts' : 'sound'); ctl(); s.forget(m.k, m.i == null ? null : Number(m.i), str(m.label, 500)); if (m.i == null) b.log(`${by} cleared recent ${m.k === 'tts' ? 'TTS' : 'music'}`); return; }
         if (m.k !== 'custom' && m.k !== 'discord') throw new Error('Bad list.');

@@ -8,6 +8,7 @@ const mmss = (t) => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(
 const secs = (v) => { const p = String(v ?? '').trim().split(':'); if (!p[0] || p.length > 3 || p.some((x) => !/^\d+$/.test(x))) return null; return p.reduce((a, x) => a * 60 + Number(x), 0); };
 const paused = (s) => !!s.mixer?.musicClip()?.paused;
 const fail = (m) => { throw new Error(m); };
+const full = (r) => (r.total > r.count ? `; ${r.total - r.count} left out, queue is full` : '');
 const mayPlay = (bot, i) => require('./access').access(bot, i).has('music'); // own permission: Music player
 
 const CMD = new SlashCommandBuilder().setName('music').setDescription('VoiceLink music player')
@@ -31,8 +32,8 @@ async function play(s, query, by) {
   if (!s.channelId) fail('Bot is not in a voice channel.');
   const qq = String(query || '').trim().slice(0, 200);
   if (!qq) { if (s.music && paused(s)) { s.musicCtl({ do: 'pause' }); return 'Resumed.'; } fail(s.music ? 'Already playing.' : 'Type a song name or link.'); }
-  if (require('./spotify').isLink(qq)) { const r = await s.addSpotify(qq, true); s.bot.log(`${by} played Spotify: ${r.name}`); return `Spotify: ${r.name} (${r.count} song${r.count > 1 ? 's' : ''}).`; }
-  const pl = qq.match(/[?&]list=([\w-]{12,64})/); if (pl) { const r = await s.addYTPlaylist(pl[1], true); s.bot.log(`${by} played YouTube playlist: ${r.name}`); return `Playlist: ${r.name} (${r.count} songs added).`; }
+  if (require('./spotify').isLink(qq)) { const r = await s.addSpotify(qq, true); s.bot.log(`${by} played Spotify: ${r.name}`); return `Spotify: ${r.name} (${r.count} song${r.count > 1 ? 's' : ''}${full(r)}).`; }
+  const pl = qq.match(/[?&]list=([\w-]{12,64})/); if (pl) { const r = await s.addYTPlaylist(pl[1], true); s.bot.log(`${by} played YouTube playlist: ${r.name}`); return `Playlist: ${r.name} (${r.count} songs added${full(r)}).`; }
   const had = !!s.music, yl = qq.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/))([\w-]{11})/);
   let v; if (yl) v = { id: yl[1], title: 'YouTube video', dur: 0 }; else { v = (await require('./music').search(qq))[0]; if (!v) fail('No results.'); }
   s.enqueue({ yt: v.id, label: v.title, dur: v.dur, add: true }); s.bot.log(`${by} played YouTube: ${v.title}`);

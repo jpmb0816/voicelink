@@ -47,6 +47,14 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 - [x] UI check (headless Chromium on `--demo`, 1366×800 and 390×844, every tab): no script errors, broken images, layout shifts or sideways page scroll; panel ready in about 0.1 s after sign-in. Fixed: phone header settings button was not right-aligned (`.viewers` spacer is hidden on phones); sort list in the soundboard layout bar was squeezed and cut its text. Service worker cache `vl-v6`.
 - Not a bug: `dsounds` returns 400 "Server not found" in demo mode only (the demo bot has no real Discord server); the panel shows the message and retries when the Sounds tab is opened again.
 
+- [x] Server code review (ESLint recommended rules + manual pass on music, sessions, WebSocket actions, desktop app API). Fixed:
+  - Music: a song that fails at once (network, yt-dlp) restarted every ~100 ms with repeat one, and cycled forever with repeat queue. Now never repeated; 3 quick failures in a row stop the music with a log line.
+  - Spotify track lookup error stopped the queue; now goes on to the next song.
+  - Playlist / Spotify `count` was the playlist length even when the queue limit cut it; now the real number (`total` too), and `/music play` says how many were left out.
+  - `Session.destroy()` (bot stop / Discord reconnect) did not save first, so a save pending at that moment wrote music as stopped; also its 10 s autosave timer was never cleared (destroyed sessions stayed in memory). Now saves, then stops its timers and ignores later saves.
+  - WebSocket `replay` with an index no longer in Recent threw a raw TypeError; now a clear message.
+  - Checked and fine: rights checks on every WebSocket action, desktop app API auth and board ownership, error handlers on all ffmpeg / yt-dlp / python processes, no paths built from request input.
+
 **Handoff / to check in Discord**
 - Access tab shows **Music player**; a member with only Music player can use `/music` but gets refused on `/vl join`.
 - `/music` shows up (restart Discord if not). Try play with a name, a link and a playlist; nowplaying buttons; seek 1:30; volume 50.

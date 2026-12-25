@@ -205,15 +205,19 @@ class Session {
       this.mixer.stopMusic(); this.music = item; this.emitQueue();
       require('./music').search(item.sq).then((r) => { if (this.music !== item) return; this.music = null;
         if (!r[0]) { this.bot.log(`Not found on YouTube: ${item.label}`); const n = (this.musicQ || []).shift(); return n ? this.playMusic(n) : this.emitQueue(); }
-        item.yt = r[0].id; item.dur = r[0].dur || item.dur; this.playMusic(item, ss); }).catch(() => { if (this.music === item) { this.music = null; this.emitQueue(); } });
+        item.yt = r[0].id; item.dur = r[0].dur || item.dur; this.playMusic(item, ss); }).catch(() => { if (this.music === item) { this.music = null; this.bot.log(`Could not look up on YouTube: ${item.label}`); const n = (this.musicQ || []).shift(); if (n) this.playMusic(n); else this.emitQueue(); } });
       return;
     }
     ss = ss || item.ss || 0; delete item.ss; const same = this.music?.yt === item.yt;
     this.mixer.stopMusic(); this.music = item; this.musicPaused = false;
     if (!same) { this.remember(item); this.history.length = Math.min(this.history.length, this.lim('hist')); }
+    const t0 = Date.now();
     const end = () => { if (this.music !== item) return; this.music = null; const Q = this.musicQ = this.musicQ || [];
-      if (this.repeat === 'one') return this.playMusic(item);
-      if (this.repeat === 'all') Q.push(item);
+      // A song that ends within 4 s failed to load (network, yt-dlp): never repeat it, and stop after 3 such songs in a row instead of looping.
+      const quick = Date.now() - t0 < 4000 && !ss; this.musicFails = quick ? (this.musicFails || 0) + 1 : 0;
+      if (quick) { this.bot.log(`Could not play: ${item.label}`); if (this.musicFails >= 3) { this.musicFails = 0; this.bot.log('Music stopped: 3 songs in a row failed to play. Check the network and yt-dlp.'); return this.emitQueue(); } }
+      else if (this.repeat === 'one') return this.playMusic(item);
+      if (this.repeat === 'all' && !quick) Q.push(item);
       const n = Q.shift(); if (n) this.playMusic(n); else this.emitQueue(); };
     this.mixer.playClip(require('./music').stream(item.yt), { label: item.label, music: true, max: 10800, ss }).then((clip) => { // wait until it has actually played out, not just finished loading
       const t = setInterval(() => { if (this.music !== item || !this.mixer.clips.includes(clip)) { clearInterval(t); end(); } }, 100); }, end); this.emitQueue();
@@ -232,16 +236,20 @@ class Session {
     return { list: it.text ? [] : [...(this.layers || []).map((l) => l.item), it].map((x) => ({ id: x.id, label: x.label })), label: it.label, kind: it.text ? 'tts' : 'sound', paused: !!c?.paused, pos: (c?.played || 0) * 0.02, dur: c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 0, loop: !!this.fxLoop }; }
   async addYTPlaylist(list, add) {
     const pl = await require('./music').playlist(list), items = pl.items; if (!items.length) throw new Error('That playlist is empty or private.'); this.musicQ = this.musicQ || [];
-    if (add && this.music) { this.musicQ.push(...items.slice(0, Math.max(0, this.lim('queue') - this.musicQ.length))); this.emitQueue(); }
-    else { this.musicQ = items.slice(1).concat(this.musicQ).slice(0, this.lim('queue')); this.music = null; this.playMusic(items[0]); }
-    return { name: pl.name, count: items.length };
+    const n = add && this.music ? Math.min(items.length, Math.max(0, this.lim('queue') - this.musicQ.length)) : Math.min(items.length, this.lim('queue') + 1);
+    if (!n) throw new Error(`Music queue is full (${this.lim('queue')}).`);
+    if (add && this.music) { this.musicQ.push(...items.slice(0, n)); this.emitQueue(); }
+    else { this.musicQ = items.slice(1, n).concat(this.musicQ).slice(0, this.lim('queue')); this.music = null; this.playMusic(items[0]); }
+    return { name: pl.name, count: n, total: items.length };
   }
   async addSpotify(url, add) {
     const sp = await require('./spotify').resolve(url), items = sp.tracks.map((t) => ({ sq: `${t.artist} - ${t.title}`, label: t.artist ? `${t.title} — ${t.artist}` : t.title, dur: t.dur }));
     if (!items.length) throw new Error('No songs in that link.'); this.musicQ = this.musicQ || [];
-    if (add && this.music) { this.musicQ.push(...items.slice(0, Math.max(0, this.lim('queue') - this.musicQ.length))); this.emitQueue(); }
-    else { this.musicQ = items.slice(1).concat(this.musicQ).slice(0, this.lim('queue')); this.music = null; this.playMusic(items[0]); }
-    return { name: sp.name, count: items.length };
+    const n = add && this.music ? Math.min(items.length, Math.max(0, this.lim('queue') - this.musicQ.length)) : Math.min(items.length, this.lim('queue') + 1);
+    if (!n) throw new Error(`Music queue is full (${this.lim('queue')}).`);
+    if (add && this.music) { this.musicQ.push(...items.slice(0, n)); this.emitQueue(); }
+    else { this.musicQ = items.slice(1, n).concat(this.musicQ).slice(0, this.lim('queue')); this.music = null; this.playMusic(items[0]); }
+    return { name: sp.name, count: n, total: items.length };
   }
   musicPos() { const c = this.mixer.musicClip(); return (c?.played || 0) * 0.02; }
   stopMusic() { this.music = null; this.musicQ = []; this.mixer.stopMusic(); this.emitQueue(); }
@@ -264,8 +272,8 @@ class Session {
   }
   musicState() { if (!this.music) return null; const c = this.mixer.musicClip(); return { label: this.music.label, yt: this.music.yt, repeat: this.repeat || 'off', duckTalk: this.bot.settings?.duckTalk !== false, dur: this.music.dur || 0, pos: (c?.played || 0) * 0.02, paused: !!c?.paused, vol: this.mixer.musicVol, queue: (this.musicQ || []).map((x) => x.label) }; }
   lim(k) { const st = this.bot.settings || {}; if (k === 'sounds') return Number(st.soundLimit) || 8; return k === 'hist' ? Number(st.histLimit) || 15 : Number(st.queueLimit) || 100; }
-  saveState() { clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 1000); }
-  saveNow() { clearTimeout(this._sv); { const clean = (x) => { const { id, cancel, add, ...c } = x; return c; };
+  saveState() { if (this.dead) return; clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 1000); }
+  saveNow() { clearTimeout(this._sv); if (this.dead) return; { const clean = (x) => { const { id, cancel, add, ...c } = x; return c; };
     try { q('INSERT INTO sess_state(bot_id,guild_id,data) VALUES(?,?,?) ON CONFLICT(bot_id,guild_id) DO UPDATE SET data=excluded.data').run(this.bot.id, this.guildId,
       JSON.stringify({ cur: this.music && this.bot.settings?.resumeMusic !== false ? { item: clean(this.music), pos: Math.floor(this.musicPos()) } : null, history: this.history.map(clean), musicQ: (this.musicQ || []).map(clean), repeat: this.repeat || 'off', vol: this.mixer?.musicVol, ttsVol: this.mixer?.ttsVol, sfxVol: this.mixer?.sfxVol, masterVol: this.mixer?.masterVol })); } catch (e) { console.error('save state', e.message); } } }
   emitQueue() { this.saveState(); this.bot.hub.toGuild(this.bot.id, this.guildId, { t: 'queue', playing: this.playing && this.playing.label, items: this.queue.map((q) => q.label), history: this.hist(), music: this.musicState(), vols: this.vols(), fx: this.fxState() }); }
@@ -285,6 +293,7 @@ class Session {
       lock: this.lock && { username: this.lock.username, device: this.lock.device, accountId: this.lock.accountId },
       rejoining: this.rejoining, talking: !!this.talker, speaking: [...this.speaking], playing: this.playing && this.playing.label, queue: this.queue.map((q) => q.label), history: this.hist(), music: this.musicState(), vols: this.vols(), fx: this.fxState() };
   }
-  destroy() { this.leave(); this.mixer.destroy(); }
+  // Bot stop / reconnect: save music state first (a pending save would otherwise write it as stopped), then stop this session's timers for good.
+  destroy() { if (this.dead) return; try { this.saveNow(); } catch {} this.dead = true; clearInterval(this._autosave); clearTimeout(this._sv); this.leave(); this.mixer.destroy(); }
 }
 module.exports = { Session };
