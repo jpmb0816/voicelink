@@ -129,6 +129,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 - Discord voice uses DAVE end-to-end encryption via `@snazzah/davey`; Discord changes to it may need a package update.
 
 ## Recent changes
+- **2026-12-25 (efficiency)**: incoming voice is only decoded when someone listens in the panel or music needs ducking (speaking rings and clips still work), about a quarter of the CPU it used while in a call. The panel's files are sent gzipped (app.js 213 KB → 63 KB). Smaller Discord caches for long uptimes.
 - **2026-12-25 (commands)**: new `/vl sound` (autocomplete), `/vl volume`, `/vl nick`, `/vl status`, `/vl help`. Slash command registration errors now show in the bot log.
 - **2026-12-25 (server fixes)**: a song that fails to load is no longer repeated in a fast loop (repeat one / queue); music stops after 3 failed songs in a row. A Spotify song that cannot be looked up skips to the next one instead of stopping the queue. Playlist and Spotify messages show how many songs were really added when the queue is full. Music keeps its place after a Discord reconnect.
 - **2026-12-25 (UI check)**: phone header: the bot settings button sits at the right edge again; soundboard sort list no longer cuts off its text ("Name A–Z").

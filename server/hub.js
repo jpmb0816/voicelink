@@ -40,6 +40,7 @@ class Hub {
   toGuild(botId, gid, m) { const s = JSON.stringify(m); for (const c of this.clients) if (c.botId === botId && c.guildId === gid && c.ws.readyState === 1) c.ws.send(s); }
   listeners(botId, gid) { let n = 0; for (const c of this.clients) if (c.listening && c.botId === botId && c.guildId === gid) n++; return n; }
   hasGuildViewers(botId, gid) { for (const c of this.clients) if (c.botId === botId && c.guildId === gid) return true; return false; }
+  listening(botId, gid) { for (const c of this.clients) if (c.listening && c.botId === botId && c.guildId === gid) return true; return false; }
   audio(botId, gid, buf) { for (const c of this.clients) if (c.listening && c.botId === botId && c.guildId === gid && c.ws.readyState === 1 && c.ws.bufferedAmount < 256e3) c.ws.send(buf); }
   presence(botId) {
     const viewers = [...this.clients].filter((c) => c.botId === botId).map((c) => ({ cid: c.id, user: c.acct.username, device: c.device, guildId: c.guildId, listening: c.listening, talking: this.bots.get(botId)?.sessions.get(c.guildId)?.talker === c.id }));

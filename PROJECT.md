@@ -57,6 +57,14 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 
 - [x] Missing Discord commands (compared with web panel actions): added `/vl sound <name>` (autocomplete over custom sounds, same checks as the sound panel via `panel.play`), `/vl volume <master|tts|sfx>`, `/vl nick`, `/vl status`, `/vl help` (shows only what the caller can use; open to everyone). `/vl` now has 24 of Discord's 25 subcommands: put new ones under `/music` or a new top-level command. Registration errors are logged instead of swallowed. Not added on purpose: member moderation (Discord has it), schedules and clip editing (panel only).
 
+- [x] Efficiency pass (measured on the Pi, in 2 voice rooms, nobody listening in the panel; CPU profile over the inspector):
+  - Before: 7-10% CPU, JS busy ~8%: opus decode (opusscript, wasm), packet decrypt, speech detection (onnxruntime), for every speaker all the time.
+  - `onOpus` now stores the raw packet for clips and sets the speaking ring, then decodes + runs speech detection only if a panel client listens (`hub.listening`) or music plays with ducking on. After: 2-4% CPU, JS busy ~2% (speaker count not controlled, so approximate).
+  - Gzip for `public/*.js|css|svg|webmanifest` in `server/index.js` (compressed once per file version, kept in memory, own ETag, 304 works): app.js 213 KB → 63 KB.
+  - discord.js caches: messages capped at 50 per channel and swept after 30 min; no reaction, sticker or presence caches.
+  - Looked at and fine: mixer tick, music buffering (~10 s), desktop app membership checks (cache first), static revalidation.
+  - Idea, not done: `@discordjs/opus` (native) instead of opusscript would cut decode cost further when listening, but needs a native build on Windows/ARM.
+
 **Handoff / to check in Discord**
 - Access tab shows **Music player**; a member with only Music player can use `/music` but gets refused on `/vl join`.
 - `/music` shows up (restart Discord if not). Try `/vl sound` (type part of a name), `/vl status`, `/vl help` as a member with few rights, `/vl nick` (bot needs Change Nickname). Try play with a name, a link and a playlist; nowplaying buttons; seek 1:30; volume 50.

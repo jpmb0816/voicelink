@@ -37,6 +37,17 @@ app.use((req, res, next) => {
   if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
+// Gzip the panel's text files (app.js ~210 KB -> ~55 KB). Compressed once per file version and kept in memory; ETag revalidation as before.
+const GZ = new Map();
+app.use((req, res, next) => {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || !/^\/[\w-]+\.(js|css|svg|webmanifest)$/.test(req.path) || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return next();
+  const f = path.join(__dirname, '..', 'public', req.path.slice(1)); let st; try { st = fs.statSync(f); } catch { return next(); }
+  const tag = `W/"gz-${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`; let e = GZ.get(f);
+  if (!e || e.tag !== tag) { e = { tag, body: require('zlib').gzipSync(fs.readFileSync(f), { level: 9 }) }; GZ.set(f, e); }
+  res.set({ 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding', ETag: tag, 'Cache-Control': 'public, max-age=0' }).type(path.extname(f));
+  if (req.headers['if-none-match'] === tag) return res.status(304).end();
+  res.send(e.body);
+});
 app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', maxAge: 0 } /* always revalidate (ETag), so a fix reaches every browser on the next load */));
 app.use('/api/v1', integ.v1(hub));
 require('./appapi').routes(app, hub); // desktop soundboard app (Bearer tokens)

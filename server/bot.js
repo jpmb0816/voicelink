@@ -1,6 +1,6 @@
 'use strict';
 const NO_CONTENT = 'Message Content intent is off: chat text from others will be empty. Enable it in the Developer Portal.';
-const { Client, GatewayIntentBits: I, PermissionFlagsBits: P, ChannelType, SlashCommandBuilder, MessageFlags, ActionRowBuilder, StringSelectMenuBuilder } = require('discord.js');
+const { Client, Options, GatewayIntentBits: I, PermissionFlagsBits: P, ChannelType, SlashCommandBuilder, MessageFlags, ActionRowBuilder, StringSelectMenuBuilder } = require('discord.js');
 const V = require('@discordjs/voice');
 const { Session } = require('./session');
 const { q } = require('./db');
@@ -111,7 +111,9 @@ class Bot {
     const why = this.retries ? this.error : null; this.stop(true); if (content) this.warn = null; this.standby = null; this.elsewhere = null; this.setStatus('connecting', why);
     const gen = this._gen; // stop() bumps this, so a stale login or retry can tell it was cancelled
     const intents = [I.Guilds, I.GuildVoiceStates, I.GuildMessages]; if (content) intents.push(I.MessageContent);
-    const c = this.client = new Client({ intents });
+    // Small caches: room chat is fetched when opened, so keep few messages and drop old ones; nothing reads reactions, stickers or presences.
+    const c = this.client = new Client({ intents, makeCache: Options.cacheWithLimits({ ...Options.DefaultMakeCacheSettings, MessageManager: 50, ReactionManager: 0, GuildStickerManager: 0, PresenceManager: 0 }),
+      sweepers: { ...Options.DefaultSweeperSettings, messages: { interval: 1800, lifetime: 1800 } } });
     c.on('clientReady', async () => {
       this.retries = 0; this.readyAt = Date.now(); this.appId = c.user.id; this.setStatus('online');
       // A linked device already runs this bot: step back instead of joining voice (server/peers.js).

@@ -97,11 +97,14 @@ class Session {
   onOpus(uid, packet) {
     if (!this.botIds) this.botIds = new Map();
     let isB = this.botIds.get(uid); if (isB === undefined) this.botIds.set(uid, isB = this.isBot(uid));
+    if (!isB) clips.push(this, uid, packet); // clips keep the raw opus packets
+    this.ring(uid);
+    // Decoding + speech detection are only needed for live listeners, or to duck music under real voice: skip them otherwise (most of the CPU).
+    if (!this.bot.hub.listening(this.bot.id, this.guildId) && !(this.music && !isB && this.bot.settings?.duckTalk !== false)) return;
     let d = this.decoders.get(uid);
     if (!d) { d = new OpusScript(48000, 2); this.decoders.set(uid, d); }
     let pcm;
     try { pcm = d.decode(packet); } catch { return; }
-    if (!isB) clips.push(this, uid, packet);
     const n = Math.min(FRAME, pcm.length / 4), out = Buffer.alloc(3 + n * 2);
     out[0] = 1; out.writeUInt16LE(this.idx(uid), 1);
     for (let i = 0; i < n; i++) out.writeInt16LE((pcm.readInt16LE(i * 4) + pcm.readInt16LE(i * 4 + 2)) >> 1, 3 + i * 2);
@@ -127,9 +130,11 @@ class Session {
     v.hist = ((v.hist << 1) | (voiced ? 1 : 0)) & 31; this.vad.set(uid, v); // last 5 frames (100 ms)
     v.hits = (v.hist & 1) + (v.hist >> 1 & 1) + (v.hist >> 2 & 1) + (v.hist >> 3 & 1) + (v.hist >> 4 & 1);
     if (v.hits >= 3 && !isB && this.bot.settings?.duckTalk !== false) this.mixer.lastTalk = Date.now(); // real voice -> duck music
-    if (!this.speaking.has(uid)) this.setSpeaking(uid, true); // green ring: any audio from Discord
-    clearTimeout(this.spkT?.get(uid)); (this.spkT ||= new Map()).set(uid, setTimeout(() => { this.spkT.delete(uid); this.setSpeaking(uid, false); }, 500));
     this.bot.hub.audio(this.bot.id, this.guildId, out);
+  }
+  ring(uid) { // green ring: any audio from Discord, off after 500 ms of no packets
+    if (!this.speaking.has(uid)) this.setSpeaking(uid, true);
+    clearTimeout(this.spkT?.get(uid)); (this.spkT ||= new Map()).set(uid, setTimeout(() => { this.spkT.delete(uid); this.setSpeaking(uid, false); }, 500));
   }
   setSpeaking(uid, on) {
     if (on === this.speaking.has(uid)) return;
