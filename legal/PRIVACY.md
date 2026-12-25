@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: December 23, 2026_
+_Last updated: December 25, 2026_
 
 This policy explains what data the VoiceLink Discord bot and its web panel ("the bot") handle. See also the [Terms of Service](TERMS.md).
 
@@ -8,7 +8,7 @@ VoiceLink is self-hosted: all data below is stored only on the computer of the b
 
 ## What we handle
 - **Discord information**: IDs of users, servers and channels, and the names shown in saved clips.
-- **Live voice**: audio in a voice channel the bot has joined is relayed to people allowed to listen in the web panel. They can also record what they hear in their own browser.
+- **Live voice**: audio in a voice channel the bot has joined is relayed to people allowed to listen in the web panel. They can also record what they hear in their own browser. While music plays, the bot checks in memory whether someone is speaking, to lower the music; this check is not stored.
 - **Voice recordings and clips**: audio is stored only when someone with permission uses these features.
   - **Recording** saves up to 1 hour. Each person is saved as a separate track.
   - **Clip mode** keeps the last 5 minutes in memory so a moment can be saved. If the bot restarts, this is written to disk briefly so it can carry on.
@@ -16,7 +16,7 @@ VoiceLink is self-hosted: all data below is stored only on the computer of the b
 - **Text made from speech**: transcripts of clips (speaker, text and time), made only when someone asks for one. This is done on the bot's own server, not by an outside service.
 - **Text-to-speech**: the text you send, including a list of recent items.
 - **Sounds and music**: uploaded sounds, entrance sounds chosen for a person, how often each sound is played, the music queue and recently played items.
-- **Discord access lists**: the Discord user IDs the bot's owner allows to use `/vl` commands or the soundboard panel in Discord, and which of these they may use.
+- **Discord access lists**: the Discord user IDs the bot's owner allows to use `/vl` commands, the music player (`/music`) or the soundboard panel in Discord, and which of these they may use.
 - **Desktop soundboard app sign-ins**: when you sign in to the VoiceLink Soundboard app with Discord, your Discord user ID, display name and avatar link, kept with a sign-in token (stored hashed) for 30 days or until you sign out. Only the `identify` scope is asked for; Discord's own token is revoked right after sign-in.
 - **Layout profiles**: how a panel user sorted or arranged sounds and saved phrases. Saved phrases in a layout are stored only as hashes.
 - **Text chat**: channel messages are shown in the web panel to people allowed to see them, and the panel can send messages. The bot does not keep its own copy of chat messages.

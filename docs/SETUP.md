@@ -196,7 +196,7 @@ To skip the certificate warning, use **Tailscale Serve** on the VoiceLink comput
 ### Then, for each friend
 1. Send them the link (Option 1 or 2).
 2. They create an account, if you allow sign-ups, or you make one for them. Or they use the **Windows soundboard app** and sign in with Discord: no VoiceLink account is needed (the admin turns it on in **Bot settings → Desktop soundboard app**).
-3. Give them access in the bot's **Access** tab, or in Discord with `/vl allow`.
+3. Give them access in the bot's **Access** tab, or in Discord with `/vl allow`. Discord access types: **Commands** (`/vl`), **Music player** (`/music` only), **Custom sounds**, **Discord sounds**, **Add sounds** (Windows app). `/vl help` shows each person what they can use.
 
 ---
 
@@ -326,6 +326,8 @@ Run only one copy at a time: if the service or task is running, `npm start` fail
 | Chat shows no message text | Turn on **Message Content Intent** (portal → Bot), save, restart VoiceLink |
 | Bot can't join a room | Give it **Connect** and **Speak** in that room. A bot can be in only one room per server |
 | `/vl` or `/music` commands missing | Wait about a minute, restart Discord. Make sure the bot was invited with the link from **Bot settings** |
+| Log: "Could not register slash commands in …" | Re-invite the bot with the link from **Bot settings** (it needs the `applications.commands` scope), then restart VoiceLink |
+| Log: "Music stopped: 3 songs in a row failed to play" | Check the internet connection, then update yt-dlp (`yt-dlp -U`, or the curl line above) |
 | YouTube search or play fails | Update yt-dlp, restart |
 | No sound at all | Check ffmpeg is installed (`ffmpeg -version`); on Windows set `FFMPEG=` in `.env` to its full path |
 | Windows: "running scripts is disabled" | Use `install.cmd`, or the full command `powershell -ExecutionPolicy Bypass -File .\install.ps1`. If the files came from a ZIP: right-click the ZIP → Properties → **Unblock** before extracting |

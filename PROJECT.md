@@ -65,6 +65,8 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
   - Looked at and fine: mixer tick, music buffering (~10 s), desktop app membership checks (cache first), static revalidation.
   - Idea, not done: `@discordjs/opus` (native) instead of opusscript would cut decode cost further when listening, but needs a native build on Windows/ARM.
 
+- [x] Docs pass: PROJECT.md features (schedules, all commands, Discord access types), architecture (when voice is decoded, gzip, SW cache name), data (`access_users` values, `access_v1/v2`), operations (restart without sudo); README features, volumes, rights (`sound` covers music in the panel); SETUP access types and two log-message rows; PRIVACY (music player access, in-memory speech check for music ducking, date 2026-12-25); panel API tab lists every action; SW cache `vl-v8`.
+
 **Handoff / to check in Discord**
 - Access tab shows **Music player**; a member with only Music player can use `/music` but gets refused on `/vl join`.
 - `/music` shows up (restart Discord if not). Try `/vl sound` (type part of a name), `/vl status`, `/vl help` as a member with few rights, `/vl nick` (bot needs Change Nickname). Try play with a name, a link and a playlist; nowplaying buttons; seek 1:30; volume 50.
@@ -186,13 +188,14 @@ Everything is pushed to `main`. Nothing here has run on Windows yet; report resu
 - Transcription: pause, resume, stop, show / hide, model picker (Tiny, Base, Small, Medium, Large v3 Turbo), search with jump.
 - Storage view with optional size limit. Recording off per server or per person; `/vl recordme` to opt yourself out.
 
-**Schedules**: once or weekly: join, leave, TTS, sound, mute, deafen. Auto-leave when alone.
+**Schedules**: once or weekly: join, leave, TTS, sound, mute, deafen, music (play, pause, resume, next, stop, shuffle, volume), stop all audio. Auto-leave when alone.
 **Accounts**: register / approve, admin role, sharing with exact rights, signed-in devices, two-factor login.
 **Admin**: system health, encrypted backup and restore, daily auto-backup, audit log with CSV.
 **Integrations**: API keys and signed webhooks.
 **Background**: installable web app, lock-screen controls, auto-reconnect, bots rejoin after a restart.
 
-**Discord commands** (`/vl`): join, move, leave, mute, deafen, tts, stop, replay, music, skip, pause, clip, recordme, follow, allow, deny, perms, sounds, soundpanel. `sounds` has its own access (custom sounds / Discord sounds, `/vl allow`). `recordme` is open to everyone; the rest need the app owner, Manage Server, or `/vl allow`.
+**Discord commands** (`/vl`, 24 of Discord's 25 subcommands): join, move, leave, mute, deafen, tts, stop, replay, music, skip, pause, clip, recordme, follow, allow, deny, perms, sounds, soundpanel, sound, volume, nick, status, help. **`/music`**: play, pause, resume, next, previous, stop, nowplaying (buttons), queue, shuffle, repeat, volume, seek, remove, clear.
+**Discord access** (per person, `access_users`): *Commands* (`/vl`), *Music player* (`/music`, player buttons, `/vl music|skip|pause`), *Custom sounds* (`/vl sounds`, `/vl sound`), *Discord sounds*, *Add sounds* (desktop app). `recordme` and `help` are open to everyone; the app owner and Manage Server always have everything.
 
 ## 4. Limits
 | What | Limit |
@@ -222,7 +225,8 @@ Known behaviour
 ## 5. Architecture
 - **Server**: Node 22 (CommonJS), express 5 and ws on one port, `node:sqlite`, discord.js 14, `@discordjs/voice` with `@snazzah/davey` (Discord's end-to-end voice encryption), opusscript, ffmpeg, yt-dlp, msedge-tts, onnxruntime (Silero VAD), Python worker with faster-whisper.
 - **Page**: plain JavaScript, AudioWorklet, SVG icons, PWA. No build step: files in `public/` are served straight from disk.
-- **Listen**: Opus per person → decode → 48 kHz mono frames tagged by person → WebSocket → mixed in the browser.
+- **Listen**: Opus per person → decode → 48 kHz mono frames tagged by person → WebSocket → mixed in the browser. Decode and speech detection run only while a panel listens or music needs ducking; otherwise packets only feed clips and the speaking ring.
+- **Panel files**: `public/` text files are sent gzipped (cached per file version in memory), always revalidated by ETag; service worker cache name in `public/sw.js` is bumped when the panel changes.
 - **Talk**: mic → worklet → WebSocket → server mixer (mic + TTS + sounds + music) → Opus → Discord. The mixer always sends 20 ms frames.
 - **Recording**: Discord sends each person separately, so each one's Opus packets go unchanged into their own Ogg file, with silence filling the gaps to stay aligned. About 1 s is written at a time, so a crash loses very little. Edits are stored as data and applied on export.
 - **Clip buffer**: kept in memory, saved to disk on a clean shutdown.
@@ -268,7 +272,7 @@ Stored in `data/` (not in git): `voicelink.db`, `secret.key`, `sounds/`, `clips/
 | Tables | Hold |
 |---|---|
 | `accounts`, `sessions`, `settings` | Accounts, logins, server-wide settings |
-| `bots`, `shares`, `access_users`, `sess_state` | Bots (encrypted token), sharing, Discord access (`cmd_perms` is the old table), state restored after a restart |
+| `bots`, `shares`, `access_users`, `sess_state` | Bots (encrypted token), sharing, Discord access (`access` = commands, music, sounds, discord, upload; `cmd_perms` is the old table; settings `access_v1` / `access_v2` mark one-time migrations), state restored after a restart |
 | `sounds`, `boards`, `board_items`, `sound_favs`, `sound_uses`, `entrances` | Sounds and how they are used |
 | `layouts` | Layout profiles: sort and order per view. Phrases are stored only as hashes |
 | `clips`, `clip_mode`, `clip_off`, `rec_out` | Clips with edits and transcripts; clip mode on; recording off; people opted out |
@@ -285,7 +289,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - List every route: `grep -nE "app\.(get|post|put|patch|delete)\(" server/*.js`. Clip routes start with the `B` prefix in `clips.js`.
 
 ## 9. Settings and operations
-- Restart after changing `server/`: `sudo systemctl restart voicelink`. Changes in `public/` only need a page refresh.
+- Restart after changing `server/`: `sudo systemctl restart voicelink`. Without sudo: `kill -TERM $(systemctl show voicelink -p MainPID --value)` (the unit has `Restart=always`; the server saves music state on SIGTERM). Changes in `public/` only need a page refresh (bump the cache name in `public/sw.js`).
 - Logs: `journalctl -u voicelink -f`. Demo: `npm run demo`.
 - Environment: `PORT`, `VL_SECRET`, `TRUST_PROXY`, `VL_DATA`, `FFMPEG`, `YTDLP`, `PYTHON`, `BACKUP_DIR`, `BACKUP_PASSPHRASE`, `STT`, `STT_MODEL`, `STT_THREADS`, `FREESOUND_KEY`, `DEMO`. Examples in `.env.example`. The live service doesn't read `.env` yet (see Pending).
 - Per bot: auto-leave, rejoin after restart, history and queue size, resume music, lower music when people talk, clip size limit.

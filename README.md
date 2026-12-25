@@ -47,16 +47,17 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 
 ## Features
 - **Voice room**: listen live, talk (open mic or push-to-talk), per-person volume and local mute, see who speaks/streams. Join, move, leave, self mute/deafen, nickname, follow a person; mute, deafen, move or disconnect members. Record what you hear (.webm).
-- **Music** (Music tab): YouTube search (songs or playlists), YouTube / Spotify links (track, album, playlist; Spotify plays the YouTube match). Timeline, pause, ±10 s, previous/next, shuffle, repeat, volume, queue, private preview, "Listen privately" ↔ "Broadcast".
+- **Music** (Music tab): YouTube search (songs or playlists), YouTube / Spotify links (track, album, playlist; Spotify plays the YouTube match). Timeline, pause, ±10 s, previous/next, shuffle, repeat, volume, queue, private preview, "Listen privately" ↔ "Broadcast". Also from Discord (`/music`, with a now-playing message that has control buttons), the API and schedules. A song that fails to load is skipped (never repeated); music stops after 3 failures in a row.
 - **Auto music turn-down**: music lowers while a real person talks (Silero VAD in `models/`, via `onnxruntime-node`) or a TTS/sound plays; live level graph and on/off switch. Settings: Bot settings → Voice detection.
 - **TTS** (TTS tab): Edge neural voices; recent list (remove one or clear all), saved phrases, "Add to soundboard".
 - **Soundboards** (Sounds tab): Most used, Recent (remove one or clear all; play counts stay), Custom (upload, MyInstants, Freesound, direct link), This server and Discord defaults (played by Discord's soundboard; locked sounds can play through the bot instead, with a toggle). Up to 8 sounds play at once (Bot settings: 2 to 24; more uses more CPU), each with its own stop button. Custom sounds have a player with timeline, pause, ±5 s, repeat, volume. Sounds are cached for instant replay: decoded in the bot's memory (64 MB, dropped after 30 min unused) and in the browser; a changed sound is fetched fresh.
 - **Sorting and profiles**: sort soundboards, Discord sounds and saved phrases by name or age, or press **Arrange** and drag. Each profile keeps its own arrangement, per account and bot (Profile menu).
 - **Entrance sounds and hotkeys**: play a sound when someone joins (first 10 s, at most once a minute). In **Edit**, give a sound a one-key hotkey (works only while the page is focused and you are not typing; stored per browser).
 - **Copy sounds**: **Select** → **Copy to bot**. Needs the `sound` right on both bots; duplicates are skipped.
-- **Volumes**: master, music, TTS and soundboard, saved per server.
+- **Volumes**: master, music, TTS and soundboard, saved per server. From Discord: `/vl volume` and `/music volume`.
 - **Chat** (Chat tab): voice-channel or any text channel, replies, @mention picker, highlighted mentions.
 - **Saved across restarts**: recent history, music queue and position, volumes. Music cache in `data/cache` (max 1 GB, wiped on start).
+- **Light on the Pi**: voice is decoded only while someone listens in the panel or music needs turning down; panel files are sent gzipped; Discord caches are kept small.
 
 ## Clips and recording (Clips tab)
 - Clip mode keeps the last 5 min; save 30 s to 5 min. Or record everyone for up to 1 hour. Each person is a separate track; the bot posts a notice in the room chat.
@@ -72,7 +73,7 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 ## Accounts, sharing and permissions
 - Admin: allow new accounts, require approval, approve, disable, delete or promote accounts.
 - Up to 10 bots per account. Bot names must be unique. Tokens are stored encrypted (AES-256-GCM).
-- Bot settings → **Share** as **Controller** (full control), **Listener** (listen and chat), or exact rights: listen, chat, talk, tts, sound, move, self, moderate, follow, schedule, record (never in a preset). Type several usernames to share with many at once; tick shared accounts (or **Select all**) to edit or remove many.
+- Bot settings → **Share** as **Controller** (full control), **Listener** (listen and chat), or exact rights: listen, chat, talk, tts, sound (soundboards and music), move, self, moderate, follow, schedule, record (never in a preset). Type several usernames to share with many at once; tick shared accounts (or **Select all**) to edit or remove many.
 - One account controls a bot per server at a time. Others see "In use by NAME (DEVICE) in SERVER / ROOM"; the owner and admins can **Take over**.
 - Account → **Signed-in devices** (sign out one or all others) and **Two-factor login** (any authenticator app, 8 recovery codes). Admins can reset 2FA.
 
