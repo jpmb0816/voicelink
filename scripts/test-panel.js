@@ -18,6 +18,10 @@ async function check(browser) {
   await page.goto(process.env.VL_URL);
   await page.waitForSelector('[name=username]');
   await shot('login');
+  await page.evaluate(() => {
+    localStorage.setItem('vl.tts', JSON.stringify({ text: 'legacy draft' }));
+    localStorage.setItem('vl.phr', JSON.stringify(['legacy phrase']));
+  });
   await page.fill('[name=username]', 'demo');
   await page.fill('[name=password]', 'demo1234');
   await page.click('[type=submit]');
@@ -55,6 +59,20 @@ async function check(browser) {
       const panel = page.locator('#' + await tab.getAttribute('aria-controls'));
       assert(await panel.isVisible());
       if (key !== 'room' && key !== 'channels') assert.equal(await panel.getAttribute('data-tab'), key);
+      if (key === 'tts' && width === 1366) {
+        const draft = page.locator('#ttsin');
+        assert.equal(await draft.inputValue(), '');
+        assert.equal(await page.getByText(/^Saved phrases/).count(), 0);
+        await draft.fill('account phrase');
+        await page.click('[aria-label="Save phrase"]');
+        await draft.fill('unsaved text');
+        const me = await page.evaluate(async () => (await fetch('/api/me')).json());
+        assert(me.id && me.created);
+        const stored = await page.evaluate(() => ({ ...localStorage }));
+        assert.deepEqual(JSON.parse(stored['vl.phr.' + me.id + '.' + me.created]), ['account phrase']);
+        assert(!JSON.stringify(stored).includes('unsaved text'));
+        await draft.fill('');
+      }
       await shot(width + '-' + key);
       const issues = await page.evaluate(() => {
         const bad = [...document.querySelectorAll('html,#side,#room,#dock,#stabs button')].filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1);

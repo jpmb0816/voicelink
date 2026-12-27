@@ -321,6 +321,7 @@ function renderAuth(mode = 'login') {
 // ---------- shell ----------
 async function boot() {
   [S.cfg, S.me] = await Promise.all([api('/config'), api('/me')]);
+  if (S.me) loadSpeechSettings(S.me);
   if (!S.me) return renderAuth(S.cfg.firstRun ? 'register' : 'login');
   renderShell(); await loadBots();
   const last = LS.get('last', {});
@@ -757,13 +758,23 @@ function arrangeable(box, view, redraw) {
   return box;
 }
 const handle = () => h('span', { class: 'dhandle', 'aria-hidden': 'true' }, ic('move', 'sm'));
-const TTSS = Object.assign({ lang: 'auto', voice: '', rate: 0, text: '' }, LS.get('tts', {}));
+// Legacy phrases have no owner. Never assign them to the next account to sign in.
+let TTSS;
+function loadSpeechSettings(account) {
+  const scope = account.id + '.' + account.created;
+  const { lang = 'auto', voice = '', rate = 0 } = LS.get('tts.' + scope, {});
+  TTSS = { scope, lang, voice, rate, text: '' };
+}
 function ttsPanel() {
   if (!VOICES) api('/tts/voices').then((v) => { VOICES = v; if (S.tab === 'tts') renderSide(); }).catch(() => {});
-  const save = () => LS.set('tts', TTSS);
+  const save = () => {
+    const { scope, lang, voice, rate } = TTSS;
+    LS.set('tts.' + scope, { lang, voice, rate });
+  };
+  const phrasesKey = 'phr.' + TTSS.scope;
   const cnt = h('span', { class: 'small mut' }, `${TTSS.text.length}/500`);
-  const ta = h('textarea', { maxlength: 500, placeholder: 'Type in English, Tagalog, or Taglish…', 'aria-label': 'Text to speak', id: 'ttsin', value: TTSS.text, oninput: (e) => { TTSS.text = e.target.value; cnt.textContent = `${TTSS.text.length}/500`; save(); }, onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) speak(); } });
-  const list = VOICES ? (TTSS.lang === 'auto' ? [] : VOICES[TTSS.lang]) : [];
+  const ta = h('textarea', { maxlength: 500, placeholder: 'Type in English, Tagalog, or Taglish…', 'aria-label': 'Text to speak', id: 'ttsin', value: TTSS.text, oninput: (e) => { TTSS.text = e.target.value; cnt.textContent = `${TTSS.text.length}/500`; }, onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) speak(); } });
+  const list = TTSS.lang === 'auto' ? [] : (VOICES?.[TTSS.lang] ?? []);
   const vs = h('select', { 'aria-label': 'Voice', disabled: TTSS.lang === 'auto', onchange: (e) => { TTSS.voice = e.target.value; save(); } }, h('option', { value: '' }, TTSS.lang === 'auto' ? 'Auto voice' : 'Default voice'), list.map((v) => h('option', { value: v, selected: v === TTSS.voice }, v.replace(/Neural$/, '').replace(/^(\w+-\w+)-/, '$1 · '))));
   const rl = h('span', { class: 'small mut' }, `${TTSS.rate > 0 ? '+' : ''}${TTSS.rate}%`);
   const ctl = can('tts');
@@ -774,14 +785,14 @@ function ttsPanel() {
     try { const r = await api('/tts/preview', { method: 'POST', body: { text: t, lang: TTSS.lang, voice: TTSS.voice, rate: TTSS.rate } }); const u = URL.createObjectURL(await r.blob()); const a = new Audio(u); a.onended = () => URL.revokeObjectURL(u); await a.play(); }
     catch (e) { errT(e); } finally { b.disabled = false; }
   };
-  const PH = LS.get('phr', []);
+  const PH = LS.get(phrasesKey, []);
   const phrases = () => {
     ARR = null; const wrap = h('div', { class: 'col' });
     const draw = () => {
       if (DRAG) return; const bar = layBar('tts', 'new', PH.length, draw), L = sorted('tts', 'new', PH, phKey, (t) => t), box = h('div', { class: 'list' });
       if (ARR === 'tts') { box.append(...L.map((t) => h('div', { class: 'li arr', 'data-k': phKey(t), tabindex: 0, 'aria-label': `Move ${t}` }, handle(), h('span', { class: 'grow ell' }, t)))); return wrap.replaceChildren(bar, arrangeable(box, 'tts', draw)); }
       box.replaceChildren(...(L.length ? L.map((t) => h('div', { class: 'li' }, h('button', { class: 'grow ell btn ghost sm', title: 'Speak in room', disabled: !ctl || !S.room?.channelId, onclick: () => speak(t) }, ic('play', 'sm'), h('span', { class: 'ell' }, t)),
-      can('sound') ? ib('music', 'Add to soundboard', () => saveTTS(t), 'ghost') : null, ib('x', 'Remove phrase', () => { PH.splice(PH.indexOf(t), 1); LS.set('phr', PH); draw(); renderSide(); }, 'ghost'))) : [h('div', { class: 'small mut' }, 'No saved phrases.')])); wrap.replaceChildren(bar, box);
+      can('sound') ? ib('music', 'Add to soundboard', () => saveTTS(t), 'ghost') : null, ib('x', 'Remove phrase', () => { PH.splice(PH.indexOf(t), 1); LS.set(phrasesKey, PH); draw(); renderSide(); }, 'ghost'))) : [h('div', { class: 'small mut' }, 'No saved phrases.')])); wrap.replaceChildren(bar, box);
     };
     draw(); modal('Saved phrases', wrap);
   };
@@ -791,7 +802,7 @@ function ttsPanel() {
     h('label', { class: 'f' }, 'Voice', vs),
     h('label', { class: 'f' }, h('span', { class: 'row' }, 'Speed', h('span', { class: 'grow' }), rl), h('input', { type: 'range', min: -50, max: 50, step: 5, value: TTSS.rate, oninput: (e) => { TTSS.rate = +e.target.value; rl.textContent = `${TTSS.rate > 0 ? '+' : ''}${TTSS.rate}%`; save(); } })),
     h('div', { class: 'row' }, h('button', { class: 'btn', onclick: (e) => preview(e.currentTarget) }, ic('play', 'sm'), 'Preview'),
-      h('button', { class: 'btn', title: 'Save phrase', 'aria-label': 'Save phrase', onclick: () => { const t = ta.value.trim(); if (t && !PH.includes(t)) { PH.unshift(t); LS.set('phr', PH.slice(0, 20)); renderSide(); } } }, ic('plus', 'sm'), 'Save'),
+      h('button', { class: 'btn', title: 'Save phrase', 'aria-label': 'Save phrase', onclick: () => { const t = ta.value.trim(); if (t && !PH.includes(t)) { PH.unshift(t); LS.set(phrasesKey, PH.slice(0, 20)); renderSide(); } } }, ic('plus', 'sm'), 'Save'),
       can('sound') ? h('button', { class: 'btn', title: 'Save this text as a soundboard sound', onclick: () => saveTTS(ta.value) }, ic('music', 'sm'), 'Add to soundboard') : null,
       h('span', { class: 'grow' })),
     h('button', { class: 'btn pri', disabled: !ctl || !S.room?.channelId, title: !S.room?.channelId ? 'Join a voice channel first' : null, onclick: () => speak() }, ic('wave', 'sm'), 'Speak in room'),

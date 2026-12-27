@@ -77,7 +77,7 @@ const count = () => q('SELECT COUNT(*) n FROM accounts').get().n;
 
 // ---- auth ----
 app.get('/api/config', (req, res) => res.json({ registration: getSetting('registration', '0') === '1' || count() === 0, firstRun: count() === 0, demo: DEMO }));
-app.get('/api/me', (req, res) => res.json(req.acct ? { id: req.acct.id, username: req.acct.username, role: req.acct.role, device: req.acct.device, tfa: !!req.acct.tfa } : null));
+app.get('/api/me', (req, res) => res.json(req.acct ? { id: req.acct.id, created: req.acct.created, username: req.acct.username, role: req.acct.role, device: req.acct.device, tfa: !!req.acct.tfa } : null));
 app.post('/api/register', wrap((req, res) => {
   if (A.limited('reg:' + ip(req), 5)) throw fail('Too many attempts. Try later.', 429);
   const first = count() === 0;

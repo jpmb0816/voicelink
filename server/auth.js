@@ -31,7 +31,7 @@ function createSession(res, req, accountId) {
 function readSession(req) {
   const tok = cookie.parseCookie(req.headers.cookie || '').vl;
   if (!tok) return null;
-  const r = q(`SELECT s.rowid sid, s.hash, s.device, s.last_seen, a.id, a.username, a.role, a.status, a.totp IS NOT NULL tfa FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.hash=? AND s.expires>?`).get(sha(tok), Date.now());
+  const r = q(`SELECT s.rowid sid, s.hash, s.device, s.last_seen, a.id, a.created, a.username, a.role, a.status, a.totp IS NOT NULL tfa FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.hash=? AND s.expires>?`).get(sha(tok), Date.now());
   if (r && Date.now() - (r.last_seen || 0) > 6e4) q('UPDATE sessions SET last_seen=? WHERE hash=?').run(Date.now(), r.hash);
   return r && r.status === 'active' ? r : null;
 }
