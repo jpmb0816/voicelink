@@ -150,7 +150,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 Full history: PROJECT.md §12.
 
 ## Demo
-`npm run demo` shows fake servers and members (login `demo` / `demo1234`). Testing only.
+`npm run demo` shows fake servers and members (login `demo` / `demo1234`). Testing only. Demo mode defaults to 127.0.0.1 and a separate demo-data/ directory. Keep HOST local and use a disposable VL_DATA directory if overriding these defaults.
 
 ## License
 [MIT](LICENSE)

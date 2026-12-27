@@ -50,6 +50,6 @@ npm install
 npm start                # run from source
 npm run dist             # dist\VoiceLink Soundboard Setup x.y.z.exe (NSIS, per-user)
 ```
-On Node 24 or newer, `npm install` may leave `node_modules\electron\dist` almost empty: npm skips install scripts, or extract-zip stops early. To fix it, unzip `%LOCALAPPDATA%\electron\Cache\*\electron-v*-win32-x64.zip` into `node_modules\electron\dist` with `tar -xf` (Windows tar), and write `electron.exe` into `node_modules\electron\path.txt`.
+Use Node 22.12 or newer for Electron 45. Run `npm ci` for a reproducible install. If the Electron runtime has not downloaded yet, run `npx --no-install install-electron` inside desktop before running the UI suite.
 
 Settings and caches live in `%APPDATA%\VoiceLink Soundboard\` (`config.json`, `token.bin`, `accounts.bin`, `cache\`).

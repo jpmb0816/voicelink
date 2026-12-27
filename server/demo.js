@@ -39,8 +39,32 @@ class DemoBot extends Bot {
   voiceLeave() {}
   voiceSelf() {}
   voicePlay(s, stream) { const t = setInterval(() => { if (stream.destroyed) return clearInterval(t); if (stream.read() === null && !s.mixer.has()) { clearInterval(t); s.mixer.endStream(); } }, 20); }
-  async chatHistory() { return this.chat; }
-  async sendChat(gid, text, by) { const m = { id: 'm' + Date.now(), author: { id: 'bot', name: this.name, avatar: av(9), bot: true }, content: text, ts: Date.now(), files: [] }; this.chat.push(m); this.hub.toGuild(this.id, gid, { t: 'chat', m }); if (by) this.log(`${by} sent a chat message`); }
+  async discordSounds(gid) {
+    if (!this.hasGuild(gid)) throw new Error('Server not found.');
+    return { blocked: 'Discord sounds require a live bot.', tier: 0, slots: 8, guild: [], defaults: [] };
+  }
+  chatMembers() { return people; }
+  textChannels() { return [{ id: '10001', name: 'general', send: true }]; }
+  messages(gid, ch) {
+    this.chats ||= new Map();
+    const key = gid + '/' + ch;
+    if (!this.chats.has(key)) this.chats.set(key, this.chat.map((m) => ({ ...m, ch })));
+    return this.chats.get(key);
+  }
+  async chatHistory(gid, ch) {
+    ch ||= this.sessions.get(gid)?.channelId;
+    return ch ? this.messages(gid, ch) : [];
+  }
+  async sendChat(gid, text, by, replyTo, ch) {
+    ch ||= this.sessions.get(gid)?.channelId;
+    if (!ch) throw new Error('Join a voice channel first.');
+    const m = { id: 'm' + Date.now(), ch, replyTo, author: { id: 'bot', name: this.name, avatar: av(9), bot: true }, content: text, ts: Date.now(), files: [] };
+    const messages = this.messages(gid, ch);
+    messages.push(m);
+    if (messages.length > 50) messages.shift();
+    this.hub.toChatWatchers(this, gid, ch, () => ({ t: 'chat', m }));
+    if (by) this.log(by + ' sent a chat message');
+  }
   async memberAction(gid, uid, action, value, by) { const i = people.findIndex((p) => p.id === uid); if (i < 0) throw new Error('Member not found.'); this.flags[i] = this.flags[i] || {}; if (action === 'mute') this.flags[i].mm = !!value; else if (action === 'deafen') this.flags[i].md = !!value; else if (action === 'kick' || action === 'move') { for (const k in this.where2) this.where2[k] = this.where2[k].filter((x) => x !== i); if (action === 'move') (this.where2[value] = this.where2[value] || []).push(i); } this.log(`${by}: ${action} ${people[i].name}`); this.emitRoom(gid); }
   async setNick(gid, nick, by) { this.log(`${by} set nickname to "${nick || '(none)'}"`); }
   permList(gid) { const { ACCESS } = require('./access'); this._acc ||= { commands: [0], music: [0], sounds: [0, 1], discord: [], upload: [] }; return ACCESS.map((key) => ({ key, users: this._acc[key].map((i) => ({ id: people[i].id, name: people[i].name, username: people[i].name.toLowerCase(), avatar: people[i].avatar })) })); }

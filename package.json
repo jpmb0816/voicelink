@@ -9,7 +9,8 @@
     "service": "node scripts/run.js",
     "cert": "node scripts/cert.js",
     "build:installer": "node scripts/build-installer.js",
-    "test": "node scripts/test.js"
+    "test": "node scripts/test.js",
+    "test:demo": "node scripts/test-demo.js"
   },
   "license": "MIT",
   "dependencies": {

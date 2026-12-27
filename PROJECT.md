@@ -1,7 +1,7 @@
 # VoiceLink: project file
 
 Everything about the project in one place: what it does, how it is built, what is pending, known limits and history.
-Last updated: 2026-12-23. Setup: [docs/SETUP.md](docs/SETUP.md). Feature overview: [README.md](README.md).
+Last updated: 2026-12-27. Setup: [docs/SETUP.md](docs/SETUP.md). Feature overview: [README.md](README.md).
 
 Rules for changes: check every change for bugs, UI/UX, security and code quality; then update sections 1 to 3 here and add a line to the History.
 
@@ -11,7 +11,9 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Area | State |
 |---|---|
 | Platforms | Linux / Raspberry Pi (main, in daily use on a Pi 5) and Windows 10/11 (not tested on real Windows yet) |
-| Automated tests | `npm test` (`scripts/test.js` + `desktop/test/ui.js`): smoke tests against a running server: pages, CSRF, sign-in, bot, sounds round trip, backup, the app API rules (made-up Discord ID) and the desktop app UI in Electron. Needs `VL_USER`, `VL_PASS`, optional `VL_GUILD`. 23/23 passed on 2026-12-23. Voice (play in a call) is not covered |
+| Automated tests | 2026-12-27 on Linux ARM64 with Node 22.24.0. The isolated suite passed 23 checks including Electron UI (11 assertions). One installer check skipped. Discord and OAuth responses simulated. |
+| Browser | Headless Chromium at widths 1366, 981, 390 and 320. Visually inspected sign-in, room, chat, tools and mobile controls. |
+| Dependencies | Root and desktop npm audits returned zero known vulnerabilities after updating Electron to 45.8.2 and electron-builder to 26.18.0. Desktop overrides cover tar, minimatch and semver. Windows x64 unpacked build verified. |
 
 ### What has been checked
 | Feature | Checked with | Not checked yet |
@@ -33,6 +35,27 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
 
 ## 2. Pending
+
+### Handoff · 2026-12-27
+
+**Completed**
+- Updated navigation, keyboard focus, channel picker, empty states, narrow layouts and dialog cancellation. Fixed demo channel routing and live chat updates. Demo soundboards now show a clear live-bot requirement.
+- Demo defaults to loopback and separate storage. Service worker vl-v9 caches the shell only. Electron restricts external links and IPC senders. Test-only TLS relaxation is limited to loopback requests in the smoke runner.
+- Added isolated server and browser tests. No production configuration, bot accounts or live Discord channels were needed.
+
+**Reproduce**
+1. Run `npm run test:demo` with the server dependencies installed. The runner starts a loopback server with a temporary database, simulates Discord membership and OAuth rejection, then deletes its test directory. The separate `npm test` targets a running server and writes temporary rows in its database.
+2. For the Electron checks, install the desktop dependencies and runtime per desktop/README.md. The certificate test requires local HTTPS. Headless Linux uses a test-only storage fallback for a synthetic token when no keyring is available.
+3. For browser coverage, make Playwright available to Node and install Chromium (e.g. `npm install --no-save --package-lock=false playwright` and `npx playwright install chromium`). Run `npm run test:demo -- --ui`. Optional `VL_SHOTS` sets a screenshot folder and `CHROME` selects a local Chromium executable.
+4. Run `npm audit` in both root and desktop. Recheck the overrides after builder upgrades. Remove each when the upstream range accepts a patched version.
+
+**Next checks in order**
+- [ ] On Windows, build both NSIS installers, install and upgrade, test native secure storage and Discord OAuth, then uninstall with data retention. The Linux packaging check produced an unpacked app only.
+- [ ] In a designated Discord test server, verify two-way voice, push-to-talk, permission changes, sound playback, recording with consent, transcription and reconnect. Test music and TTS with live providers.
+- [ ] Check mobile touch, microphone permission and background audio on physical devices. Browser viewport tests cover layout only for these device-specific behaviors.
+
+### Earlier work
+
 ### Now (2026-12-25): music commands + review pass
 **Done**
 - [x] `/music` slash command (`server/musiccmd.js`, registered next to `/vl`): play [query] (top result, YouTube link or playlist, Spotify; empty = resume), pause, resume, next, previous, stop, nowplaying, queue, shuffle, repeat [mode], volume, seek, remove, clear. Own access permission **Music player** (`music` in `access_users`), separate from *Commands*; it also guards the `vlyt` picker and `/vl music|skip|pause`. One-time migration `access_v2` gave it to everyone who had *Commands*. Old `/vl music|skip|pause` kept.
@@ -155,10 +178,12 @@ Everything is pushed to `main`. Nothing here has run on Windows yet; report resu
 - More transcription work: parked. Leave it as it is for now.
 
 ### Ideas, not requested
-- Automated tests kept in the repo.
-- Split `public/app.js` (1,462 lines) into smaller files.
+- Split `public/app.js` into smaller files as features change.
 
 ## 3. Features
+**Panel navigation**
+- Desktop shows all nine tool labels and SVG icons. Phones add Room and Channels to a scrollable tab strip. Use Left, Right, Home and End with a tab focused. Browse channels opens a desktop picker or the mobile channel list.
+
 **Voice room**
 - Hear the room live, talk from the browser (open mic or push-to-talk, chosen mic), per-person volume and local mute.
 - See who is in the room: speaking, muted, streaming, camera.
@@ -317,6 +342,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 | Plain JavaScript, no build step | Simple to run and edit on the Pi |
 
 ## 12. History
+- **2026-12-27** · Labeled tabs, responsive controls, dialog and demo fixes, isolated QA runner, Electron 45 and dependency updates.
 - **v1** (phases below): accounts, bots, live voice, TTS, soundboard, `/vl`.
 - **v2**: captions, schedules, API and webhooks, exact rights, audit log.
 - **v3**: backups, sessions and 2FA, health and auto-rejoin.

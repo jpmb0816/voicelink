@@ -3,9 +3,10 @@
 //   VL_URL (default https://localhost:3051), VL_USER + VL_PASS (an admin account), VL_DATA (default ./data)
 //   VL_BOT (bot id, default: the first one), VL_GUILD (a Discord server the bot is in, for the access checks). Desktop app checks run too when desktop/node_modules has Electron.
 // The app-sign-in checks use a made-up Discord ID (nobody's account), written straight into the local database.
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), { spawnSync } = require('child_process');
 const URL0 = (process.env.VL_URL || 'https://localhost:3051').replace(/\/+$/, ''), ROOT = path.join(__dirname, '..');
+if (['localhost', '127.0.0.1', '[::1]'].includes(new URL(URL0).hostname)) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 const DATA = require('../server/device').dataDir(), FAKE = '100000000000000001'; // the active profile's folder
 let cookie = '', pass = 0, fail = 0, skip = 0;
 const res = [], ok = (c, m) => { if (!c) throw new Error(m || 'check failed'); };
@@ -83,11 +84,17 @@ function wav(sec = 0.3, hz = 660) { // a short sine tone, so no sample file is n
   await t('app: bad sound key → 400', async () => { if (!token) return 'skip'; const r = await app('POST', '/play', token, { g: '1', key: 'zz' }); ok(r.status === 400); });
   await t('app: sign out ends the session', async () => { if (!token) return 'skip'; ok((await app('POST', '/logout', token)).status === 200); ok((await app('GET', '/me', token)).status === 401); });
   // ---- desktop app UI (Electron) ----
-  const electron = path.join(ROOT, 'desktop', 'node_modules', 'electron', 'dist', 'electron.exe');
+  const electron = path.join(ROOT, 'desktop', 'node_modules', 'electron', 'dist', process.platform === 'linux' ? 'electron' : 'electron.exe');
   await t('desktop app UI: sign-in, certificate trust, guide, menu, offline', async () => {
-    if (!fs.existsSync(electron)) return 'skip';
+    if (!fs.existsSync(electron) || !URL0.startsWith('https://')) return 'skip';
     if (db) { token = 'vla_test_' + crypto.randomBytes(24).toString('hex'); db.prepare('INSERT INTO app_sessions(hash,bot_id,user_id,name,avatar,expires,last_seen) VALUES(?,?,?,?,?,?,?)').run(crypto.createHash('sha256').update(token).digest('hex'), bot.id, FAKE, 'Test user', null, Date.now() + 6e5, Date.now()); }
-    const r = spawnSync(electron, [path.join(ROOT, 'desktop', 'test', 'ui.js')], { env: { ...process.env, VL_URL: URL0, VL_APP_TOKEN: token || '' }, encoding: 'utf8', timeout: 120000 });
+    const env = { ...process.env, VL_URL: URL0, VL_APP_TOKEN: token || '' };
+    delete env.ELECTRON_RUN_AS_NODE;
+    delete env.NODE_TLS_REJECT_UNAUTHORIZED;
+    const args = [path.join(ROOT, 'desktop', 'test', 'ui.js')];
+    if (process.platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY) args.unshift('--ozone-platform=headless');
+    if (process.platform === 'linux' && env.VL_TEST_FIXTURE === '1') args.unshift('--password-store=basic'); // disposable test identities only
+    const r = spawnSync(electron, args, { env, encoding: 'utf8', timeout: 120000 });
     const out = (r.stdout || '') + (r.stderr || ''); const fails = out.split('\n').filter((l) => l.startsWith('UI FAIL'));
     ok(/UI DONE/.test(out), 'UI test did not finish: ' + out.slice(-400)); ok(!fails.length, fails.join('; '));
     console.log(out.split('\n').filter((l) => l.startsWith('UI ')).map((l) => '    ' + l).join('\n'));

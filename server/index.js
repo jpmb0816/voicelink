@@ -4,6 +4,12 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const DEMO = process.env.DEMO === '1' || process.argv.includes('--demo');
+// Set defaults before loading modules that open the database or clear caches.
+if (DEMO) {
+  process.env.VL_DATA ||= path.join(__dirname, '..', 'demo-data');
+  process.env.HOST ||= '127.0.0.1';
+}
 const express = require('express');
 const multer = require('multer');
 const { q, enc, dec, getSetting, setSetting, DATA, RIGHTS, PRESETS } = require('./db');
@@ -22,7 +28,7 @@ const clips = require('./clips');
 const peers = require('./peers');
 
 const PORT = Number(process.env.PORT) || 3051;
-const DEMO = process.env.DEMO === '1' || process.argv.includes('--demo');
+
 const hub = new Hub();
 const app = express();
 app.disable('x-powered-by');

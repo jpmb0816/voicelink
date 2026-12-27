@@ -256,20 +256,28 @@ document.addEventListener('keyup', (e) => { if (e.code === A.pttKey) audio.ptt =
 addEventListener('blur', () => { audio.ptt = false; });
 
 // ---------- modal ----------
-function modal(title, body, foot) {
+function modal(title, body, foot, onClose) {
   const prev = document.activeElement;
-  const close = () => { m.remove(); document.removeEventListener('keydown', esc); prev?.focus?.(); };
-  const esc = (e) => e.key === 'Escape' && close();
+  const close = () => { m.remove(); document.removeEventListener('keydown', esc); prev?.focus?.(); onClose?.(); };
+  const esc = (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || m !== [...document.querySelectorAll('.modal')].at(-1)) return;
+    e.preventDefault();
+    close();
+  };
   const m = h('div', { class: 'modal', onclick: (e) => e.target === m && close() },
     h('div', { class: 'card', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       h('div', { class: 'row' }, h('h3', { class: 'grow' }, title), h('button', { class: 'btn icon ghost', 'aria-label': 'Close', onclick: close }, ic('x'))), body, foot ? h('div', { class: 'foot' }, foot) : null));
   document.body.append(m); document.addEventListener('keydown', esc);
-  setTimeout(() => (m.querySelectorAll('input,textarea,select').length <= 3 ? m.querySelector('input,textarea,select') : null || m.querySelector('.foot .btn') || m.querySelector('[aria-label=Close]'))?.focus(), 30);
+  setTimeout(() => {
+    const fields = m.querySelectorAll('input:not([type=hidden]):enabled,textarea:enabled,select:enabled');
+    const first = fields.length <= 3 && [...fields].find(field => field.getClientRects().length);
+    (first || m.querySelector('.foot .btn:enabled') || m.querySelector('[aria-label=Close]'))?.focus();
+  }, 30);
   return close;
 }
 const confirmBox = (text, ok = 'Confirm', danger = true) => new Promise((res) => {
   let done = false; const fin = (v) => { if (!done) { done = true; res(v); close(); } };
-  const close = modal('Are you sure?', h('p', { class: 'mut' }, text), [h('button', { class: 'btn', onclick: () => fin(false) }, 'Cancel'), h('button', { class: 'btn ' + (danger ? 'danger fill' : 'pri'), onclick: () => fin(true) }, ok)]);
+  const close = modal('Are you sure?', h('p', { class: 'mut' }, text), [h('button', { class: 'btn', onclick: () => fin(false) }, 'Cancel'), h('button', { class: 'btn ' + (danger ? 'danger fill' : 'pri'), onclick: () => fin(true) }, ok)], () => res(false));
 });
 let popEl = null;
 function pop(anchor, items) {
@@ -368,7 +376,7 @@ async function renderMain() {
     h('div', { class: 'body', id: 'body', 'data-v': S.mv },
       h('section', { class: 'pane ch', id: 'chans', 'aria-label': 'Channels' }),
       h('section', { class: 'pane room', id: 'room', 'aria-label': 'Room' }),
-      h('section', { class: 'pane side', 'aria-label': 'Tools' }, h('nav', { class: 'tabs', id: 'stabs' }), h('div', { class: 'panel', id: 'side' })), grip('chw', 1), grip('sdw', -1)),
+      h('section', { class: 'pane side', 'aria-label': 'Tools' }, h('nav', { class: 'tabs', id: 'stabs', 'aria-label': 'Tools' }), h('div', { class: 'panel', id: 'side', role: 'tabpanel' })), grip('chw', 1), grip('sdw', -1)),
     h('footer', { class: 'dock', id: 'dock' }));
   setConn(S.wsUp !== false || !ws);
   renderHeader(); renderTabs(); renderDock();
@@ -447,16 +455,65 @@ function renderBanners() {
   put(b, out);
 }
 const TABS = [['room', 'users', 'Room', 'm'], ['channels', 'vol', 'Channels', 'm'], ['chat', 'chat', 'Chat'], ['tts', 'wave', 'TTS'], ['sounds', 'music', 'Sounds'], ['music', 'head', 'Music'], ['clips', 'rec', 'Clips'], ['sched', 'clock', 'Schedules'], ['integ', 'plug', 'API'], ['log', 'list', 'Log'], ['access', 'key', 'Access']];
-function renderTabs() {
-  const mk = (mobile) => TABS.filter((t) => mobile || !t[3]).map(([k, i, l]) => {
-    const on = mobile ? S.mv === k || (S.mv === 'side' && k === S.tab) : S.tab === k;
-    return h('button', { class: on ? 'on' : '', 'aria-pressed': String(on), title: l, 'aria-label': l, onclick: () => setTab(k, mobile) }, ic(i, 'sm'), h('span', { class: 'tl' }, l));
-  });
-  $('#mtabs')?.replaceChildren(...mk(true)); $('#stabs')?.replaceChildren(...mk(false));
+function tabKeys(e) {
+  if (e.altKey || e.metaKey || e.ctrlKey) return;
+  const buttons = [...e.currentTarget.children], i = buttons.indexOf(e.target);
+  const n = buttons.length;
+  const next = { ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 }[e.key];
+  if (next == null) return;
+  e.preventDefault();
+  buttons[next].focus();
+  buttons[next].click();
 }
-function setTab(k, mobile) {
-  ARR = null; if (k === 'room' || k === 'channels') S.mv = k; else { S.tab = k; S.mv = 'side'; if (S.tab !== 'chat' && S.chatKey) { act('chatClose').catch(() => {}); S.chatKey = null; } if (k === 'chat') openChat(); if (k === 'sounds') { loadSounds(); refreshDS(); } if (k === 'tts') loadSounds().then(renderQueue); if (k === 'access') loadPerms(); if (k === 'clips') loadClips(); if (k === 'sched') loadSched(); if (k === 'integ') loadInteg(); }
-  $('#body')?.setAttribute('data-v', S.mv); renderTabs(); renderSide();
+function renderTabs() {
+  for (const mobile of [false, true]) {
+    const nav = $(mobile ? '#mtabs' : '#stabs');
+    if (!nav) continue;
+    if (!nav.childElementCount) {
+      nav.setAttribute('role', 'tablist');
+      nav.addEventListener('keydown', tabKeys);
+      for (const [key, icon, label, phoneOnly] of TABS) {
+        if (!mobile && phoneOnly) continue;
+        const panel = key === 'channels' ? 'chans' : key === 'room' ? 'room' : 'side';
+        nav.append(h('button', { role: 'tab', 'data-key': key, 'aria-controls': panel,
+          title: label, 'aria-label': label, onclick: () => setTab(key) }, ic(icon), h('span', { class: 'tl' }, label)));
+      }
+    }
+    const current = mobile && S.mv !== 'side' ? S.mv : S.tab;
+    for (const button of nav.children) {
+      const active = button.dataset.key === current;
+      button.classList.toggle('on', active);
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+      if (active && mobile) button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+}
+function setTab(key) {
+  if (key === 'room' || key === 'channels') {
+    S.mv = key;
+  } else {
+    if (key === S.tab && S.mv === 'side') return;
+    ARR = null;
+    S.tab = key;
+    S.mv = 'side';
+    if (key !== 'chat' && S.chatKey) {
+      act('chatClose').catch(() => {});
+      S.chatKey = null;
+    }
+    switch (key) {
+      case 'chat': openChat(); break;
+      case 'sounds': loadSounds(); refreshDS(); break;
+      case 'tts': loadSounds().then(renderQueue); break;
+      case 'access': loadPerms(); break;
+      case 'clips': loadClips(); break;
+      case 'sched': loadSched(); break;
+      case 'integ': loadInteg(); break;
+    }
+  }
+  $('#body')?.setAttribute('data-v', S.mv);
+  renderTabs();
+  if (S.mv === 'side') renderSide();
 }
 
 // ---------- channels ----------
@@ -480,14 +537,28 @@ async function joinChannel(c) {
   const force = lockedByOther() && S.role === 'owner' && await confirmBox(`${S.room.lock.username} is using this bot. Take over and move it to ${c.name}?`, 'Take over', false);
   if (lockedByOther() && !force) return toast(`In use by ${S.room.lock.username}`, true);
   toast(S.room.channelId ? `Moving to ${c.name}…` : `Joining ${c.name}…`);
-  act('join', { channel: c.id, force }).then(() => { if (innerWidth <= 980) setTab('room', true); }).catch(errT);
+  act('join', { channel: c.id, force }).then(() => { if (innerWidth <= 980) setTab('room'); }).catch(errT);
 }
 
 // ---------- room ----------
 function renderRoom() {
   const el = $('#room'); if (!el) return;
   const r = S.room, ch = r?.channels.find((c) => c.id === r.channelId);
-  if (!ch) return put(el, h('div', { class: 'empty grow' }, ic('vol'), h('h3', {}, 'Not in a voice channel'), h('p', {}, r ? 'Pick a voice channel to join.' : 'Select a server.'), r ? h('button', { class: 'btn pri menubtn', onclick: () => setTab('channels', true) }, 'Choose channel') : null));
+  if (!ch) {
+    const available = r?.channels.filter(c => c.can) || [];
+    const browse = (e) => {
+      if (innerWidth <= 980) return setTab('channels');
+      pop(e.currentTarget, S.room.channels.filter(c => c.can).map(c => ({
+        icon: c.stage ? 'stage' : 'vol', label: c.name, fn: () => joinChannel(c)
+      })));
+    };
+    const enabled = available.length && can('move');
+    const hint = !r ? 'Select a server to see its channels.' : !can('move') ? 'Ask the bot owner for permission to join.'
+      : !available.length ? 'No channels are available.' : 'Choose a channel to connect ' + S.info.name + '.';
+    return put(el, h('div', { class: 'empty grow welcome' }, ic('wave'),
+      h('h3', {}, r ? 'Join a voice channel' : 'Choose a server'), h('p', {}, hint),
+      enabled ? h('button', { class: 'btn pri', onclick: browse }, ic('vol'), 'Browse channels') : null));
+  }
   const ctl = !lockedByOther();
   const fol = r.follow && r.channels.flatMap((c) => c.members).find((m) => m.id === r.follow);
   put(el, [
@@ -550,7 +621,7 @@ function renderSide0() {
   el.replaceChildren(...kids);
   if (['tts', 'sounds', 'music'].includes(S.tab)) { renderQueue(); const c = $('.bchips'); if (c) c.scrollLeft = CHX; } // same frame, so nothing collapses
   el.scrollTop = y;
-  el.style.padding = S.tab === 'chat' ? '0' : '';
+  el.setAttribute('aria-label', TABS.find(([key]) => key === S.tab)[2]);
   if (S.tab === 'chat') { const ms = $('#msgs'); if (ms) ms.scrollTop = ms.scrollHeight; }
 }
 let REPLY = null, TCH = null, MEM = null, MSEL = 0;
@@ -1002,7 +1073,7 @@ const COLS = Object.assign({ chw: 250, sdw: 360 }, LS.get('cols', {}));
 function grip(k, dir) {
   const g = h('div', { class: 'grip grip-' + k, role: 'separator', title: 'Drag to resize · double-click to reset', ondblclick: () => { COLS[k] = k === 'chw' ? 250 : 360; apply(); },
     onpointerdown: (e) => { e.preventDefault(); g.setPointerCapture(e.pointerId); const x0 = e.clientX, w0 = COLS[k];
-      g.onpointermove = (m) => { COLS[k] = Math.max(180, Math.min(window.innerWidth * 0.45, w0 + dir * (m.clientX - x0))); apply(); };
+      g.onpointermove = (m) => { COLS[k] = Math.max(k === 'sdw' ? 320 : 180, Math.min(window.innerWidth * 0.45, w0 + dir * (m.clientX - x0))); apply(); };
       g.onpointerup = () => { g.onpointermove = null; LS.set('cols', COLS); }; } });
   const apply = () => { const b = $('#body'); if (b) { b.style.setProperty('--chw', COLS.chw + 'px'); b.style.setProperty('--sdw', COLS.sdw + 'px'); } };
   setTimeout(apply); return g;

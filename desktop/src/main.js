@@ -88,7 +88,7 @@ function signIn(botId, appId) {
       if (r.data?.token) { setToken(r.data.token); cfg.bot = botId; save(); finish({ user: r.data.user }); } else finish({ error: r.error });
     });
     w.on('closed', () => finish({ error: null }));
-    w.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+    w.webContents.setWindowOpenHandler(({ url }) => { handlers.open(url); return { action: 'deny' }; });
     w.loadURL(`https://discord.com/oauth2/authorize?${new URLSearchParams({ client_id: appId, response_type: 'code', redirect_uri: REDIRECT, scope: 'identify', state, prompt: 'none' })}`);
   });
 }
@@ -132,7 +132,10 @@ const handlers = {
   open: (url) => { if (/^https:\/\/(discord\.com|github\.com|tailscale\.com)\//.test(url)) shell.openExternal(url); },
   clearCache: () => { fs.rmSync(CACHE, { recursive: true, force: true }); fs.mkdirSync(AUDIO, { recursive: true }); return { ok: true }; },
 };
-for (const [k, fn] of Object.entries(handlers)) ipcMain.handle(k, (e, ...a) => fn(...a));
+for (const [k, fn] of Object.entries(handlers)) ipcMain.handle(k, (e, ...a) => {
+  if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) throw new Error("Unexpected IPC sender");
+  return fn(...a);
+});
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);

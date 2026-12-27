@@ -10,6 +10,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (ok, name, extra = '') => console.log(`UI ${ok ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`);
 
 app.whenReady().then(async () => {
+  // A headless Linux fixture has no keyring. Only the synthetic session in this temporary profile uses the fallback.
+  if (process.platform === "linux" && process.env.VL_TEST_FIXTURE === "1" && !safeStorage.isEncryptionAvailable()) safeStorage.setUsePlainTextEncryption(true);
   await wait(1500); const w = BrowserWindow.getAllWindows()[0], errors = [];
   w.webContents.on('console-message', (e, level, msg) => { if (level >= 3) errors.push(msg); });
   const js = (c) => w.webContents.executeJavaScript(c);
