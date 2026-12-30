@@ -15,6 +15,11 @@ async function check(browser) {
   const shot = async name => {
     if (process.env.VL_SHOTS) await page.screenshot({ path: path.join(process.env.VL_SHOTS, name + '.png') });
   };
+  // Exercise the selector even on machines without local model files.
+  await page.route('**/api/tts/voices', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), qwen: ['aiden', 'ryan', 'noesis-fil'], remote: ['aiden', 'ryan', 'noesis-fil'], qwenLimit: 100, noesisLimit: 50 } });
+  });
   await page.goto(process.env.VL_URL);
   await page.waitForSelector('[name=username]');
   await shot('login');
@@ -146,6 +151,75 @@ async function check(browser) {
         await draft.fill('account phrase');
         await page.click('[aria-label="Save phrase"]');
         await draft.fill('unsaved text');
+        const engine = page.getByLabel('Speech engine');
+        assert.equal(await engine.inputValue(), 'edge');
+        await engine.selectOption('qwen');
+        assert.equal(await draft.getAttribute('maxlength'), '100');
+        assert.match(await page.locator('option[value=ryan]').innerText(), /English only/);
+        await page.getByLabel('Voice', { exact: true }).selectOption('noesis-fil');
+        assert.equal(await draft.getAttribute('maxlength'), '50');
+        assert.match(await page.locator('option[value=noesis-fil]').innerText(), /Tagalog \/ Taglish/);
+        await page.getByLabel('Voice', { exact: true }).selectOption('ryan');
+        assert.equal(await draft.getAttribute('maxlength'), '100');
+        if (process.env.VL_TEST_SPEECH_CANCEL) {
+          const bar = page.locator('.speechStatus progress');
+          const cancel = page.getByRole('button', { name: 'Cancel generation' });
+          for (const name of ['Preview', 'Speak in room', 'Add to soundboard']) {
+            if (name === 'Add to soundboard') page.once('dialog', d => d.accept('Cancelled sound'));
+            await page.getByRole('button', { name, exact: true }).click();
+            await page.waitForFunction(() => document.querySelector('.speechStatus progress')?.value >= 2);
+            assert.equal(await bar.getAttribute('max'), '4');
+            await cancel.click();
+            await bar.waitFor({ state: 'hidden' });
+            assert(await page.getByRole('button', { name: 'Preview', exact: true }).isEnabled());
+            assert(await page.locator('.speechPreview').isHidden());
+          }
+          const sounds = await page.evaluate(async () => (await fetch('/api/bots/1/sounds')).json());
+          assert(!sounds.some(s => s.name === 'Cancelled sound'));
+          console.log('Cancelled preview, room speech, and soundboard generation');
+        }
+        await engine.selectOption('remote');
+        assert.equal(await page.getByLabel('Voice', { exact: true }).inputValue(), 'ryan');
+        // Hold the response until we have checked the busy state and keyboard shortcut.
+        let release, previews = 0;
+        const ready = new Promise(resolve => { release = resolve; });
+        await page.route('**/api/tts/preview', async route => {
+          previews++;
+          assert.equal(route.request().postDataJSON().engine, 'remote');
+          assert.equal(route.request().postDataJSON().voice, 'ryan');
+          await ready;
+          const body = Buffer.alloc(8044, 128);
+          body.write('RIFF'); body.writeUInt32LE(8036, 4); body.write('WAVEfmt ', 8);
+          body.writeUInt32LE(16, 16); body.writeUInt16LE(1, 20); body.writeUInt16LE(1, 22);
+          body.writeUInt32LE(8000, 24); body.writeUInt32LE(8000, 28);
+          body.writeUInt16LE(1, 32); body.writeUInt16LE(8, 34);
+          body.write('data', 36); body.writeUInt32LE(8000, 40);
+          await route.fulfill({ contentType: 'audio/wav', body });
+        });
+        const preview = page.getByRole('button', { name: 'Preview', exact: true });
+        await preview.click();
+        await page.locator('.speechStatus progress').waitFor();
+        assert(await preview.isDisabled());
+        assert(await page.getByLabel('Save phrase').isDisabled());
+        assert(await page.getByRole('button', { name: 'Speak in room' }).isDisabled());
+        assert(await page.getByRole('button', { name: 'Add to soundboard' }).isDisabled());
+        await draft.press('Control+Enter');
+        release();
+        await page.waitForFunction(() => document.querySelector('.speechPreview')?.duration === 1);
+        assert.equal(previews, 1);
+        assert(await preview.isEnabled());
+        assert(await page.locator('.speechStatus').isHidden());
+        assert(await page.locator('.speechPreview').isVisible());
+        await engine.selectOption('edge');
+        assert.equal(await draft.getAttribute('maxlength'), '500');
+        await page.getByRole('button', { name: 'Taglish', exact: true }).click();
+        const options = await page.getByLabel('Voice', { exact: true }).locator('option').allTextContents();
+        assert(options.includes('Blessica · Tagalog / Taglish'));
+        assert(options.includes('Angelo · Tagalog / Taglish'));
+        assert(options.includes('Emma · Try Taglish'));
+        assert(options.includes('Rosa · Philippine English'));
+        await page.getByRole('button', { name: 'Auto', exact: true }).click();
+        assert.equal(await draft.inputValue(), 'unsaved text');
         const me = await page.evaluate(async () => (await fetch('/api/me')).json());
         assert(me.id && me.created);
         const stored = await page.evaluate(() => ({ ...localStorage }));
@@ -174,6 +248,11 @@ async function check(browser) {
   await page.waitForSelector('.welcome');
   await page.getByText('Browse channels').click();
   await page.waitForSelector('.chan');
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await page.getByRole('button', { name: 'Admin', exact: true }).click();
+  await page.getByText('No PC paired').waitFor();
+  assert(await page.getByLabel('Remote Qwen pairing code').isVisible());
+  assert(await page.getByRole('button', { name:'Test and save' }).isEnabled());
   assert.deepEqual(errors, []);
   console.log('Panel navigation, channel chat, dismissal and disconnect passed');
 }

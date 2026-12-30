@@ -329,10 +329,18 @@ app.get('/api/bots/:id/topsounds', need, botAccess('any'), (req, res) => {
   res.json(L.map((x) => ({ kind: x.kind, id: x.ref, name: x.name, n: x.n, ...JSON.parse(x.extra || '{}') })));
 });
 app.get('/api/bots/:id/dsounds', need, botAccess('any'), wrap(async (req, res) => { const b = hub.bots.get(req.bot.id); if (!b || b.status !== 'online') throw fail('Bot is offline.'); res.json(await b.discordSounds(String(req.query.g || ''))); }));
-app.get('/api/bots/:id/sounds/:sid/file', need, botAccess('any'), (req, res) => {
+app.get('/api/bots/:id/sounds/:sid/file', need, botAccess('any'), wrap(async (req, res) => {
   const r = q('SELECT file FROM sounds WHERE id=? AND bot_id=?').get(Number(req.params.sid), req.bot.id); if (!r) return res.status(404).end();
-  res.set('Cache-Control', req.query.v === r.file.slice(0, 12) ? 'private, max-age=604800, immutable' : 'private, no-cache').type('audio/mpeg') /* ?v= changes when the file is replaced */.sendFile(path.join(DATA, 'sounds', r.file));
-});
+  // Saved Qwen previews are WAV, while Edge produces MP3. Both use .bin storage.
+  const file = path.join(DATA, 'sounds', r.file);
+  const header = Buffer.alloc(12);
+  const handle = await fs.promises.open(file, 'r').catch(() => null);
+  if (!handle) return res.status(404).end();
+  try { await handle.read(header, 0, 12, 0); } finally { await handle.close(); }
+  const wav = header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8) === 'WAVE';
+  res.set('Cache-Control', req.query.v === r.file.slice(0, 12) ? 'private, max-age=604800, immutable' : 'private, no-cache')
+    .type(wav ? 'audio/wav' : 'audio/mpeg').sendFile(file);
+}));
 app.delete('/api/bots/:id/sounds/:sid', need, botAccess('sound'), (req, res) => {
   const r = q('SELECT file FROM sounds WHERE id=? AND bot_id=?').get(Number(req.params.sid), req.bot.id);
   if (r) { fs.rm(path.join(DATA, 'sounds', r.file), () => {}); q('DELETE FROM sounds WHERE id=?').run(Number(req.params.sid)); hub.toBot(req.bot.id, { t: 'sounds' }); }
@@ -353,12 +361,16 @@ app.get('/api/music/preview/:vid', need, (req, res) => {
   req.on('close', () => { st.destroy(); ff.kill(); });
 });
 // ---- tts ----
-app.get('/api/tts/voices', need, (req, res) => res.json(tts.VOICES));
+tts.remote.routes(app, need, admin, wrap);
+app.get('/api/tts/voices', need, (req, res) => res.json({ ...tts.VOICES, qwen: tts.qwen.list(), remote: tts.remote.configured() ? tts.remote.voices : [], qwenLimit: tts.qwen.limit, noesisLimit: tts.qwen.filLimit }));
 app.post('/api/tts/preview', need, wrap(async (req, res) => {
   if (A.limited('tts:' + req.acct.id, 30, 6e4)) throw fail('Slow down a little.', 429);
   const b = req.body || {};
-  const r = await tts.synth(String(b.text || '').slice(0, 500), { lang: String(b.lang || 'auto'), voice: String(b.voice || ''), rate: b.rate });
-  res.set({ 'Content-Type': 'audio/mpeg', 'X-Voice': r.voice, 'X-Lang': r.lang }); r.stream.on('error', () => res.end()).pipe(res);
+  const controller = new AbortController();
+  res.once('close', () => { if (!res.writableFinished) controller.abort(new Error('Speech cancelled.')); });
+  const r = await tts.jobs.context.run({ session: req.acct.hash, signal: controller.signal }, () =>
+    tts.synth(String(b.text || '').slice(0, 500), { engine: b.engine, lang: String(b.lang || 'auto'), voice: String(b.voice || ''), rate: b.rate }));
+  res.set({ 'Content-Type': r.type || 'audio/mpeg', 'X-Voice': r.voice, 'X-Lang': r.lang }); r.stream.on('error', () => res.end()).pipe(res);
 }));
 
 // ---- schedules ----

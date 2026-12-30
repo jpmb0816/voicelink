@@ -46,6 +46,16 @@ function wav(sec = 0.3, hz = 660) { // a short sine tone, so no sample file is n
     const r = await req('POST', '/api/login', { body: { username: process.env.VL_USER, password: process.env.VL_PASS } }); ok(r.status === 200, r.json?.error);
     const me = await req('GET', '/api/me'); ok(me.json?.role === 'admin', 'not admin');
   });
+  if (process.env.VL_TEST_FIXTURE) await t('local speech availability and preview', async () => {
+    const voices = await req('GET', '/api/tts/voices');
+    ok(voices.json.en.length && Array.isArray(voices.json.qwen));
+    const body = { engine: 'qwen', voice: 'aiden', text: 'Hello, welcome to VoiceLink!' };
+    const preview = () => req('POST', '/api/tts/preview', { body });
+    const r = await preview();
+    if (!voices.json.qwen.length) return ok(r.status === 400 && /unavailable/.test(r.json.error));
+    ok(r.status === 200 && r.headers.get('content-type') === 'audio/wav' && r.text.startsWith('RIFF'), r.json?.error);
+    ok((await preview()).text === r.text, 'Cached preview differs');
+  });
   await t('bot is listed and online', async () => {
     if (!cookie) return 'skip'; const r = await req('GET', '/api/bots'); ok(r.status === 200 && r.json.length, 'no bots');
     bot = r.json.find((b) => String(b.id) === String(process.env.VL_BOT || r.json[0].id)); ok(bot?.status === 'online', `bot status ${bot?.status}: ${bot?.error || ''}`);
@@ -58,7 +68,7 @@ function wav(sec = 0.3, hz = 660) { // a short sine tone, so no sample file is n
     const fd = new FormData(); fd.append('file', new Blob([wav()], { type: 'audio/wav' }), 'tone.wav'); fd.append('name', name); fd.append('board', String(boardId));
     const up = await req('POST', `${B}/sounds`, { form: fd }); ok(up.status === 200, up.json?.error);
     const s = (await req('GET', `${B}/sounds`)).json.find((x) => x.name === name); ok(s && s.boards.includes(boardId), 'not on the board');
-    const f = await fetch(`${URL0}${B}/sounds/${s.id}/file?v=${s.v}`, { headers: { Cookie: cookie } }); ok(f.status === 200 && (await f.arrayBuffer()).byteLength > 1000, 'file');
+    const f = await fetch(`${URL0}${B}/sounds/${s.id}/file?v=${s.v}`, { headers: { Cookie: cookie } }); ok(f.status === 200 && f.headers.get('content-type') === 'audio/wav' && (await f.arrayBuffer()).byteLength > 1000, 'WAV download');
     const history = process.env.VL_TEST_FIXTURE === '1' && new (require('node:sqlite').DatabaseSync)(path.join(DATA, 'voicelink.db'));
     if (history) {
       const file = path.join(DATA, 'sounds', history.prepare('SELECT file FROM sounds WHERE id=?').get(s.id).file);

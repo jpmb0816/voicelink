@@ -312,3 +312,9 @@ button.who[aria-pressed=true]{background:rgba(123,108,255,.1)}
 .connpill.bot{background:rgba(40,34,24,.92);border-color:rgba(245,184,74,.45);color:#f8d58f}
 #connban:not(.hide)~#botpill{top:106px}
 .li.on{border-color:var(--acc)}.li input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc);flex:none}
+
+.speechPreview{width:100%;height:40px;flex:none}
+.speechStatus progress{display:block;width:100%;margin-top:5px}
+.speechStatus progress::-webkit-progress-value{transition:width .2s ease}
+.speechDetail{margin-top:4px;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){.speechStatus progress::-webkit-progress-value{transition:none}}

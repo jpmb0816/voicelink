@@ -76,6 +76,7 @@ class Session {
     this.cleanup();
   }
   cleanup() {
+    if (this.playing) { this.playing.cancel = true; tts.jobs.stop(this.playing); }
     clips.end(this);
     this.bot.saveVoice?.(this.guildId, null); this.since = null; this.rejoining = false;
     if (this.channelId) this.bot.emitEvent?.('bot.leave', { guildId: this.guildId, channelId: this.channelId });
@@ -152,6 +153,9 @@ class Session {
   }
 
   enqueue(item) {
+    if (item.text && item.engine === 'remote') tts.remote.validate(item.text, item.voice);
+    else if (item.text && item.engine === 'qwen') tts.qwen.validate(item.text, item.voice);
+    else if (item.text && item.engine && item.engine !== 'edge') throw new Error('Unknown speech engine.');
     if (this.queue.length >= 20) throw new Error('Queue is full (20).');
     item.id = Math.random().toString(36).slice(2, 9);
     if (item.yt) return item.add ? this.addMusic(item) : this.playMusic(item); // music plays in the background
@@ -160,7 +164,7 @@ class Session {
     if ((over || (multi && !it?.text)) && it && c) { // play together
       this.layers.push({ item: it, clip: c }); while (this.layers.length >= this.lim('sounds')) this.dropLayer(this.layers[0]);
     } else { // takes over at once; keep = only the newest sound is replaced (restart, seek)
-      if (it) it.cancel = true;
+      if (it) { it.cancel = true; tts.jobs.stop(it); }
       if (keep) { if (c) this.mixer.stopClip(c); } else { for (const l of this.layers) l.item.cancel = true; this.layers = []; this.mixer.stopClips(true); }
     }
     this.playing = null; this.curClip = null; this.ttsBusy = false; this.queue.length = 0;
@@ -177,7 +181,7 @@ class Session {
   dropLayer(l) { l.item.cancel = true; this.layers = this.layers.filter((x) => x !== l); this.mixer.stopClip(l.clip); }
   stopOne(id) { // one sound; the rest keep playing
     const l = this.layers?.find((x) => x.item.id === id);
-    if (l) this.dropLayer(l); else if (this.playing?.id === id) { this.playing.cancel = true; if (this.curClip) this.mixer.stopClip(this.curClip); } else return null;
+    if (l) this.dropLayer(l); else if (this.playing?.id === id) { this.playing.cancel = true; tts.jobs.stop(this.playing); if (this.curClip) this.mixer.stopClip(this.curClip); } else return null;
     this.emitQueue(); return l ? l.item : this.playing;
   }
   async drain() {
@@ -203,7 +207,7 @@ class Session {
     if (next) { this.playing = next.item; this.curClip = next.clip; return this.emitQueue(); } // a sound still playing takes the player
     this.playing = null; this.ttsBusy = false; if (again) { const { id, cancel, ...c } = item; this.queue.push(c); } this.emitQueue(); this.drain();
   }
-  stopAudio(by, all) { if (this.playing) this.playing.cancel = true; for (const l of this.layers || []) l.item.cancel = true; this.layers = []; this.queue.length = 0; if (all) { this.music = null; this.musicQ = []; } this.mixer.stopClips(!all); this.bot.log(`${by} stopped audio`); this.emitQueue(); }
+  stopAudio(by, all) { if (this.playing) { this.playing.cancel = true; tts.jobs.stop(this.playing); } for (const l of this.layers || []) l.item.cancel = true; this.layers = []; this.queue.length = 0; if (all) { this.music = null; this.musicQ = []; } this.mixer.stopClips(!all); this.bot.log(`${by} stopped audio`); this.emitQueue(); }
   skip() { this.mixer.stopClips(true); }
   playMusic(item, ss = 0) {
     if (!item.yt && item.sq) { // Spotify track: find it on YouTube first
@@ -238,7 +242,7 @@ class Session {
     this.emitQueue();
   }
   fxState() { const c = this.curClip, it = this.playing; if (!it) return { loop: !!this.fxLoop };
-    return { list: it.text ? [] : [...(this.layers || []).map((l) => l.item), it].map((x) => ({ id: x.id, label: x.label })), label: it.label, kind: it.text ? 'tts' : 'sound', paused: !!c?.paused, pos: (c?.played || 0) * 0.02, dur: c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 0, loop: !!this.fxLoop }; }
+    return { generating: ['qwen', 'remote'].includes(it.engine) && !c, list: it.text ? [] : [...(this.layers || []).map((l) => l.item), it].map((x) => ({ id: x.id, label: x.label })), label: it.label, kind: it.text ? 'tts' : 'sound', paused: !!c?.paused, pos: (c?.played || 0) * 0.02, dur: c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 0, loop: !!this.fxLoop }; }
   async addYTPlaylist(list, add) {
     const pl = await require('./music').playlist(list), items = pl.items; if (!items.length) throw new Error('That playlist is empty or private.'); this.musicQ = this.musicQ || [];
     const n = add && this.music ? Math.min(items.length, Math.max(0, this.lim('queue') - this.musicQ.length)) : Math.min(items.length, this.lim('queue') + 1);

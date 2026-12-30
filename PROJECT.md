@@ -1,7 +1,7 @@
 # VoiceLink: project file
 
 Everything about the project in one place: what it does, how it is built, what is pending, known limits and history.
-Last updated: 2026-12-27. Setup: [docs/SETUP.md](docs/SETUP.md). Feature overview: [README.md](README.md).
+Updated 2026-12-31. Setup: [docs/SETUP.md](docs/SETUP.md). Feature overview: [README.md](README.md).
 
 Rules for changes: check every change for bugs, UI/UX, security and code quality; then update sections 1 to 3 here and add a line to the History.
 
@@ -11,7 +11,8 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Area | State |
 |---|---|
 | Platforms | Linux / Raspberry Pi (main, in daily use on a Pi 5) and Windows 10/11 (not tested on real Windows yet) |
-| Automated tests | 2026-12-27 on Linux ARM64 with Node 22.24.0. The isolated suite passed 23 checks including Electron UI (11 assertions). One installer check skipped. Discord and OAuth responses simulated. |
+| Automated tests | 2026-12-31 on Linux ARM64 with Node 22.24.0. The isolated suite passed 24 checks including Electron UI (11 assertions). One installer check skipped. Discord and OAuth responses simulated. |
+| Speech checks | Local Qwen and Linux loopback tests passed, including pairing, cancellation, cache reuse, switching voices and unpairing. Edge cancellation used a simulated connection. |
 | Browser | Headless Chromium at widths 1366, 981, 390 and 320. Visually inspected sign-in, room, chat, tools and mobile controls. |
 | Dependencies | Root and desktop npm audits returned zero known vulnerabilities after updating Electron to 45.8.2 and electron-builder to 26.18.0. Desktop overrides cover tar, minimatch and semver. Windows x64 unpacked build verified. |
 
@@ -35,6 +36,8 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
 
 ## 2. Pending
+
+- Verify the remote Qwen package on Windows 10 and 11, including pairing from a separate Pi, cancellation and switching between English and NOESIS. The automated remote test runs on Linux over loopback.
 
 ### Handoff · 2026-12-27
 
@@ -196,7 +199,7 @@ Everything is pushed to `main`. Nothing here has run on Windows yet; report resu
 - Timeline, ±10 s, previous / next, shuffle, repeat, queue, volume, private listening.
 - Music lowers while a person talks or a TTS / sound plays (Silero speech detector), with a live level graph.
 
-**TTS**: English, Tagalog, Taglish neural voices; recent list (remove one or clear all; same for music and sounds), saved phrases, save as sound.
+**TTS** supports Edge voices and optional local or paired Qwen workers. English and experimental NOESIS Tagalog / Taglish synthesis support progress updates and cancellation. Users can manage recent phrases and save a clip as a sound. Drafts clear on reload. Saved phrases and voice preferences stay in the browser per account.
 
 **Sounds**
 - Custom boards, shared `audioTimeline` waveform and trim controls for clips, uploads and saved sounds, local preview, favourites, most used, recent, Discord's own soundboard.
@@ -235,7 +238,7 @@ Everything is pushed to `main`. Nothing here has run on Windows yet; report resu
 | Clip lifetime | 7 days unless kept |
 | Waiting for the bot to rejoin before a recording is closed | 10 min |
 | Clip posted to Discord | Kept under about 9.5 MB, so up to about 39 min |
-| TTS text | 500 characters |
+| TTS text | 500 characters for Edge, 100 for Qwen English, 50 for NOESIS |
 | Music cache | 1 GB, emptied on every start |
 | Audit log / login | Kept 90 days / 30 days |
 | API | 60 requests per minute per key |
@@ -271,7 +274,9 @@ Known behaviour
 | `server/boards.js` | Boards, favourites, copying, entrance sounds |
 | `server/musiccmd.js` | `/music` command, now-playing buttons, shared music controls (API, schedules) |
 | `server/music.js`, `spotify.js` | YouTube search and streaming; Spotify links to song names |
-| `server/sfx.js`, `tts.js` | Sound import; neural voices |
+| `server/sfx.js`, `tts.js` | Sound import and speech engine selection |
+| `server/qwen.js`, `remote-tts.js`, `speech-jobs.js` | Local synthesis, remote pairing, progress and cancellation |
+| `remote-qwen/` | Paired PC listener, native worker and launcher |
 | `server/vad.js`, `models/silero_vad.onnx` | Speech detection |
 | `server/stt.js`, `stt_worker.py` | Whisper worker manager and worker |
 | `server/scheduler.js` | Schedules and auto-leave |
@@ -342,6 +347,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 | Plain JavaScript, no build step | Simple to run and edit on the Pi |
 
 ## 12. History
+- **2026-12-31** · Added local and paired Qwen speech generation, cancellation and progress. Separated saved phrases by account and kept drafts in memory.
 - **2026-12-27** · Labeled tabs, responsive controls, dialog and demo fixes, isolated QA runner, Electron 45 and dependency updates.
 - **v1** (phases below): accounts, bots, live voice, TTS, soundboard, `/vl`.
 - **v2**: captions, schedules, API and webhooks, exact rights, audit log.

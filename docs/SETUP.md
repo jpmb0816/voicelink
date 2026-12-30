@@ -337,3 +337,46 @@ Run only one copy at a time: if the service or task is running, `npm start` fail
 | Transcription shows an error ("Cannot start Python" or a missing `faster_whisper`) | Install faster-whisper for the same Python VoiceLink uses, or set `PYTHON=` in `.env` to that Python |
 | Token leaked | Portal → Bot → **Reset Token** right away, then paste the new one in VoiceLink |
 | Forgot your password | There is no password reset. Sign in on a device that is still signed in and change it under **Account**. Tip: make a second admin account as a spare |
+
+### Optional local Qwen3-TTS on Linux
+
+Edge remains the default. To enable offline English synthesis, install Git, CMake, a C++17 toolchain, curl and GNU coreutils. Build [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) separately from VoiceLink and download the two [GGUF files](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF) as the service user.
+
+```bash
+mkdir -p "$HOME/qwen-tts" && cd "$HOME/qwen-tts"
+git clone https://github.com/ServeurpersoCom/qwentts.cpp.git
+git -C qwentts.cpp checkout f7e9ad57e01b2fb6a3f55785d683e09a19cc0153
+git -C qwentts.cpp submodule update --init --recursive
+cmake -S qwentts.cpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j2 --target qwen-tts
+for f in qwen-talker-0.6b-customvoice-Q4_K_M.gguf qwen-tokenizer-12hz-Q8_0.gguf; do
+  curl -fL "https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main/$f" -o "$f"
+done
+pwd
+```
+
+Set `VL_QWEN_DIR` in VoiceLink's `.env` to the absolute directory printed by `pwd`. From the VoiceLink folder, run `node --env-file=.env scripts/test-qwen.js` to check generation and caching. Restart VoiceLink and choose **TTS → Speech engine → Qwen3-TTS · Local**. Preview a short phrase before speaking. The progress bar tracks model loading, text preparation, speech generation and audio decoding. During speech generation it advances with the frames produced against the 20-second limit. The final audio length is unknown until Qwen finishes speaking. Select **Cancel** to stop a preview, room request or soundboard save. A shared generation continues if someone else still needs it. Generation buttons stay disabled until the request finishes. If autoplay is blocked, press Play in the preview player. The player lets you replay without generating again. The same text and voice can reuse one of the last 24 clips in server memory. Saving to the soundboard keeps a permanent copy.
+
+The local engine uses English at normal speed and accepts up to 100 characters. It rejects audio at the 20-second cutoff. A new generation needs 2.25 GiB available RAM on Linux, runs at low priority, and times out after 150 seconds. Only one distinct phrase can generate at a time. A failed local request never falls back to Edge. API clients can add `"engine":"qwen","voice":"aiden"` to a TTS action. Discord slash commands and schedules use Edge.
+
+#### Optional Filipino voice for local Qwen
+
+On the Pi with the experimental NOESIS conversion, select **Qwen3-TTS · Local → Voice → NOESIS · Tagalog / Taglish (beta)**. Try “Kumusta ka?” or “Tara, join ka na!” first. The accent can vary and English words in mixed phrases may sound unusual. This is a separate 1.7B model with a single automatic voice. The English presets continue to use the original 0.6B model.
+
+This option needs the shared codec in `VL_QWEN_DIR` and a separate `VL_NOESIS_DIR` with a compatible `build/qwen-tts` and `noesis-fil-Q4_0.gguf`. The latter is a custom CPU conversion of [NOESIS Talker Combo](https://huggingface.co/AMAImedia/NOESIS-Qwen3-TTS-1.7B-Talker-Combo-LLM2-ASR2-BF16) with the Austronesian adapter applied at scale 0.32 before quantization. A generic GGUF download lacks this adapter. The runtime uses automatic language selection. Model weights and the experimental build are external to the VoiceLink installer.
+
+NOESIS needs 2.75 GiB available RAM to start a new phrase. Use up to 50 characters and less than 6 seconds of audio. The cache and cancel controls work as for English. For API actions use `"engine":"qwen","voice":"noesis-fil"`.
+
+### Remote Qwen3-TTS on a Windows PC
+
+The remote engine runs on a Windows 10/11 x64 CPU. The Pi manages Discord, audio mixing, and control. This is optional. Existing local speech and Edge settings keep working.
+
+1. Download `VoiceLink-Qwen-Windows-x64.zip` from [PiShare](https://pi-5-john.tailba7c12.ts.net:8690/#/public) or [PiShare on home Wi-Fi](http://192.168.1.40:8690/#/public). Allow about 5 GB for the ZIP and extracted files.
+2. Extract the **whole folder** to an SSD if possible. Start `Start.cmd` and keep the window open. Node, CPU binaries and models are included. If asked, allow the program on your trusted private network. The Pi connects to TCP 8765. Keep this port off the public internet.
+3. Copy the complete line beginning with `VLQ1|` for the PC address the Pi can reach. Usually this is the home LAN address, or the Tailscale IPv4 address if both devices use Tailscale.
+4. In VoiceLink, open **Admin → Remote Qwen**, paste the private pairing code, and press **Test and save**. VoiceLink checks the PC certificate and the code before saving it encrypted in the active profile. A blank field retests the saved connection. **Disconnect** removes the pairing from this profile.
+5. Select **TTS → Speech engine → Qwen3-TTS · Remote PC**. Pick an English voice or **NOESIS · Tagalog / Taglish (beta)**. Preview a short phrase. Repeating the same text and voice can use the PC's cache. The first generation after a model change or ten idle minutes includes model loading.
+
+The remote engine uses the same limits and controls as the corresponding local voices. Cancelling a request closes its connection and stops active synthesis. A failed remote request does not fall back to Edge or the Pi. If a PC changes address, copy its new code and pair again. To revoke a code on the PC, close the program, remove `pairing-private.json` and restart it. Never share this file or a paired installation folder.
+
+API clients with TTS scope can use `"engine":"remote","voice":"aiden"` or `"engine":"remote","voice":"noesis-fil"`. The PC receives the selected voice and text. The Pi keeps Discord credentials and sends the audio to the room. The remote server does not require a VoiceLink bot token.

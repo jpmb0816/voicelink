@@ -28,8 +28,8 @@ function put(el, kids) {
   if (el._html === html) return false; el._html = html; el.replaceChildren(...kids); return true;
 }
 
-async function api(path, { method = 'GET', body, form } = {}) {
-  const r = await fetch('/api' + path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: form || (body && JSON.stringify(body)) });
+async function api(path, { method = 'GET', body, form, signal } = {}) {
+  const r = await fetch('/api' + path, { method, signal, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: form || (body && JSON.stringify(body)) });
   const ct = r.headers.get('content-type') || '';
   const d = ct.includes('json') ? await r.json() : r;
   if (!r.ok) throw new Error(d.error || 'Request failed');
@@ -55,6 +55,7 @@ function connect() {
   ws.onclose = (ev) => {
     for (const p of pend.values()) p.rej(new Error('Connection lost')); pend.clear();
     if (ev.code === 4001) { location.reload(); return; }
+    localSpeech = null; updateSpeech();
     setConn(false); setTimeout(connect, Math.min(10000, 500 * 2 ** wsTry++));
   };
 }
@@ -63,7 +64,7 @@ function req(t, data = {}) {
     if (ws?.readyState !== 1) return rej(new Error('Not connected'));
     const id = ++rid; pend.set(id, { res, rej });
     ws.send(JSON.stringify({ t, rid: id, ...data }));
-    setTimeout(() => pend.has(id) && (pend.delete(id), rej(new Error('Timed out'))), 30000);
+    setTimeout(() => pend.has(id) && (pend.delete(id), rej(new Error('Timed out'))), data.a === 'savesound' ? 165000 : 30000);
   });
 }
 const act = (a, d = {}) => req('act', { a, ...d });
@@ -72,6 +73,7 @@ function setConn(on) { S.wsUp = on; const b = $('#connban'); if (on) { clearTime
 addEventListener('online', () => { if (ws?.readyState === 3) { wsTry = 0; connect(); } }); // network is back: retry now instead of waiting out the backoff
 function onWs(m) {
   switch (m.t) {
+    case 'speechProgress': localSpeech = m.status; updateSpeech(); break;
     case 'hello': S.cid = m.cid; if (S.botId) view(S.botId, S.guildId, true); break;
     case 'res': { const p = pend.get(m.rid); if (p) { pend.delete(m.rid); m.ok ? p.res(m.data) : p.rej(new Error(m.err)); } break; }
     case 'bot': S.info = m.info; renderHeader(); renderBanners(); loadBots(); break;
@@ -619,6 +621,7 @@ function renderSide0() {
   const keep = new Map(); el.querySelectorAll('.dsgrid > .dscard').forEach((c) => c._h && keep.set(c._h, c));
   const kids = [].concat(f ? f() : []);
   for (const k of kids.flat(9)) k?.querySelectorAll?.('.dsgrid > .dscard').forEach((c) => { const x = c.outerHTML, o = keep.get(x); if (o) { keep.delete(x); c.replaceWith(o); } else c._h = x; });
+  if (S.tab !== 'tts') previewPlayer.pause();
   el.replaceChildren(...kids);
   if (['tts', 'sounds', 'music'].includes(S.tab)) { renderQueue(); const c = $('.bchips'); if (c) c.scrollLeft = CHX; } // same frame, so nothing collapses
   el.scrollTop = y;
@@ -759,31 +762,135 @@ function arrangeable(box, view, redraw) {
 }
 const handle = () => h('span', { class: 'dhandle', 'aria-hidden': 'true' }, ic('move', 'sm'));
 // Legacy phrases have no owner. Never assign them to the next account to sign in.
-let TTSS;
+let TTSS, localSpeech, pendingSpeech, speechTimer, previewURL, cancellingSpeech;
+const previewPlayer = h('audio', { controls: true, class: 'speechPreview', 'aria-label': 'Speech preview', hidden: true });
+async function cancelSpeech() {
+  const job = localSpeech || pendingSpeech;
+  if (!job || cancellingSpeech) return;
+  cancellingSpeech = job;
+  updateSpeech();
+  try {
+    // Aborting the HTTP preview also stops its server job on connection close.
+    pendingSpeech?.controller?.abort(new Error('Speech cancelled.'));
+    if (job.id) await req('cancelSpeech', { id: job.id });
+  } catch (err) { errT(err); }
+  finally { cancellingSpeech = null; updateSpeech(); }
+}
+function speechStatus() {
+  return h('div', { class: 'speechStatus', hidden: true },
+    h('div', { class: 'row small' }, h('span', { class: 'grow', role: 'status' }),
+      h('span', { class: 'tnum' }), h('button', { class: 'btn sm danger', 'aria-label': 'Cancel generation', onclick: cancelSpeech }, 'Cancel')),
+    h('progress', { 'aria-label': 'Speech generation progress', max: 1, value: 0 }),
+    h('div', { class: 'small mut speechDetail' }));
+}
+function updateSpeech() {
+  const job = localSpeech || pendingSpeech;
+  for (const box of document.querySelectorAll('.speechStatus')) {
+    box.hidden = !job;
+    if (!job) continue;
+    const label = box.querySelector('[role=status]');
+    const stage = cancellingSpeech ? 'Cancelling…' : job.stage;
+    if (label.textContent !== stage) label.textContent = stage;
+    box.querySelector('.tnum').textContent = Math.max(0, Math.floor((Date.now() - job.started) / 1000)) + 's';
+    const cancel = box.querySelector('button');
+    cancel.hidden = !job.id && !pendingSpeech?.controller;
+    cancel.disabled = !!cancellingSpeech;
+    const bar = box.querySelector('progress');
+    bar.max = job.max || 1;
+    bar.value = job.value || 0;
+    const details = [];
+    if (job.max) details.push(Math.floor(job.value) + ' of ' + job.max + ' steps complete');
+    if (job.frames) details.push((job.frames / 12.5).toFixed(2) + 's of audio');
+    const detail = details.join(' · ');
+    bar.setAttribute('aria-valuetext', detail || stage);
+    box.querySelector('.speechDetail').textContent = detail;
+  }
+  for (const btn of document.querySelectorAll('.speechAction')) {
+    if (job && !btn.disabled) { btn.disabled = true; btn.dataset.speechLocked = '1'; }
+    if (!job && btn.dataset.speechLocked) { btn.disabled = false; delete btn.dataset.speechLocked; }
+  }
+  if (job && !speechTimer) speechTimer = setInterval(updateSpeech, 1000);
+  if (!job) { clearInterval(speechTimer); speechTimer = null; }
+}
+async function speechRequest(stage, run, controller) {
+  if (pendingSpeech || localSpeech) throw new Error('Speech is already being generated.');
+  pendingSpeech = { stage, controller, started: Date.now() };
+  previewPlayer.pause();
+  updateSpeech();
+  try { return await run(); }
+  finally { pendingSpeech = null; updateSpeech(); }
+}
+function speechAct(action, data) {
+  return speechRequest(action === 'savesound' ? 'Saving sound' : 'Preparing speech', () => act(action, data));
+}
+async function playPreview(text) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(new Error('Preview timed out.')), 165000);
+  const blob = await speechRequest('Preparing preview', async () => {
+    const r = await api('/tts/preview', { method: 'POST', signal: controller.signal, body: { text, ...speechOptions() } });
+    const audio = await r.blob();
+    if (!audio.size) throw new Error('No audio received. Try another voice.');
+    return audio;
+  }, controller).finally(() => clearTimeout(timeout));
+  controller.signal.throwIfAborted();
+  previewPlayer.pause();
+  if (previewURL) URL.revokeObjectURL(previewURL);
+  previewPlayer.src = previewURL = URL.createObjectURL(blob);
+  previewPlayer.hidden = false;
+  if (previewPlayer.setSinkId && previewPlayer.sinkId !== A.outId) {
+    try { await previewPlayer.setSinkId(A.outId); }
+    catch { toast('Selected output unavailable. Check your audio settings.', true); }
+  }
+  if (!previewPlayer.isConnected) return;
+  try { await previewPlayer.play(); }
+  catch (e) {
+    if (e.name === 'NotAllowedError') toast('Preview ready. Press Play in the audio player.');
+    else if (e.name !== 'AbortError') throw e;
+  }
+}
 function loadSpeechSettings(account) {
   const scope = account.id + '.' + account.created;
-  const { lang = 'auto', voice = '', rate = 0 } = LS.get('tts.' + scope, {});
-  TTSS = { scope, lang, voice, rate, text: '' };
+  const { engine = 'edge', localVoice = 'aiden', lang = 'auto', voice = '', rate = 0 } = LS.get('tts.' + scope, {});
+  TTSS = { scope, engine, localVoice, lang, voice, rate, text: '' };
+}
+function speechOptions() {
+  return ['qwen', 'remote'].includes(TTSS.engine) ? { engine: TTSS.engine, voice: TTSS.localVoice, lang: TTSS.localVoice === 'noesis-fil' ? 'fil' : 'en' }
+    : { engine: 'edge', lang: TTSS.lang, voice: TTSS.voice, rate: TTSS.rate };
+}
+function edgeVoiceLabel(voice) {
+  const name = voice.split('-').pop().replace(/(Multilingual)?Neural$/, '');
+  if (voice.startsWith('fil-PH-')) return name + ' · Tagalog / Taglish';
+  if (voice.startsWith('en-PH-')) return name + ' · Philippine English';
+  if (voice.endsWith('MultilingualNeural')) return name + ' · Try Taglish';
+  return name + ' · ' + voice.slice(0, 5);
 }
 function ttsPanel() {
+  const remote = TTSS.engine === 'remote';
+  const qwen = remote || TTSS.engine === 'qwen';
+  const presets = VOICES?.[TTSS.engine] || [];
+  const fil = qwen && TTSS.localVoice === 'noesis-fil';
+  const hasFilipino = presets.includes('noesis-fil');
+  const limit = fil ? VOICES?.noesisLimit || 50 : qwen ? VOICES?.qwenLimit || 100 : 500;
   if (!VOICES) api('/tts/voices').then((v) => { VOICES = v; if (S.tab === 'tts') renderSide(); }).catch(() => {});
   const save = () => {
-    const { scope, lang, voice, rate } = TTSS;
-    LS.set('tts.' + scope, { lang, voice, rate });
+    const { scope, engine, localVoice, lang, voice, rate } = TTSS;
+    LS.set('tts.' + scope, { engine, localVoice, lang, voice, rate });
   };
   const phrasesKey = 'phr.' + TTSS.scope;
-  const cnt = h('span', { class: 'small mut' }, `${TTSS.text.length}/500`);
-  const ta = h('textarea', { maxlength: 500, placeholder: 'Type in English, Tagalog, or Taglish…', 'aria-label': 'Text to speak', id: 'ttsin', value: TTSS.text, oninput: (e) => { TTSS.text = e.target.value; cnt.textContent = `${TTSS.text.length}/500`; }, onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) speak(); } });
+  const cnt = h('span', { class: 'small mut' }, `${TTSS.text.length}/${limit}`);
+  const ta = h('textarea', { maxlength: limit, placeholder: fil ? 'Kumusta ka? Tara, join ka na!' : qwen ? 'Type a short English phrase…' : 'Type in English, Tagalog, or Taglish…', 'aria-label': 'Text to speak', id: 'ttsin', value: TTSS.text, oninput: (e) => { TTSS.text = e.target.value; cnt.textContent = `${TTSS.text.length}/${limit}`; }, onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) speak(); } });
   const list = TTSS.lang === 'auto' ? [] : (VOICES?.[TTSS.lang] ?? []);
-  const vs = h('select', { 'aria-label': 'Voice', disabled: TTSS.lang === 'auto', onchange: (e) => { TTSS.voice = e.target.value; save(); } }, h('option', { value: '' }, TTSS.lang === 'auto' ? 'Auto voice' : 'Default voice'), list.map((v) => h('option', { value: v, selected: v === TTSS.voice }, v.replace(/Neural$/, '').replace(/^(\w+-\w+)-/, '$1 · '))));
+  const vs = qwen ? h('select', { 'aria-label': 'Voice', onchange: (e) => { TTSS.localVoice = e.target.value; save(); renderSide(); } },
+    fil && !hasFilipino ? h('option', { selected: true, disabled: true }, 'NOESIS · Unavailable') : null,
+    presets.map((v) => h('option', { value: v, selected: v === TTSS.localVoice }, v === 'noesis-fil' ? 'NOESIS · Tagalog / Taglish (beta)' : v.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase()) + ' · English only')))
+    : h('select', { 'aria-label': 'Voice', disabled: TTSS.lang === 'auto', onchange: (e) => { TTSS.voice = e.target.value; save(); } }, h('option', { value: '' }, TTSS.lang === 'auto' ? 'Auto voice' : list.length ? 'Default · ' + edgeVoiceLabel(list[0]) : 'Default voice'), list.map((v) => h('option', { value: v, selected: v === TTSS.voice }, edgeVoiceLabel(v))));
   const rl = h('span', { class: 'small mut' }, `${TTSS.rate > 0 ? '+' : ''}${TTSS.rate}%`);
   const ctl = can('tts');
-  const speak = (text = ta.value) => { text = text.trim(); if (!text) return toast('Type something first', true); act('tts', { text, lang: TTSS.lang, voice: TTSS.voice, rate: TTSS.rate }).then(() => toast('Queued')).catch(errT); };
-  const preview = async (b) => {
-    const t = ta.value.trim(); if (!t) return toast('Type something first', true);
-    b.disabled = true;
-    try { const r = await api('/tts/preview', { method: 'POST', body: { text: t, lang: TTSS.lang, voice: TTSS.voice, rate: TTSS.rate } }); const u = URL.createObjectURL(await r.blob()); const a = new Audio(u); a.onended = () => URL.revokeObjectURL(u); await a.play(); }
-    catch (e) { errT(e); } finally { b.disabled = false; }
+  const speak = (text = ta.value) => { text = text.trim(); if (!text) return toast('Type something first', true); speechAct('tts', { text, ...speechOptions() }).then(() => toast('Queued')).catch(errT); };
+  const preview = () => {
+    const text = ta.value.trim();
+    if (!text) return toast('Type something first', true);
+    playPreview(text).catch(errT);
   };
   const PH = LS.get(phrasesKey, []);
   const phrases = () => {
@@ -791,21 +898,32 @@ function ttsPanel() {
     const draw = () => {
       if (DRAG) return; const bar = layBar('tts', 'new', PH.length, draw), L = sorted('tts', 'new', PH, phKey, (t) => t), box = h('div', { class: 'list' });
       if (ARR === 'tts') { box.append(...L.map((t) => h('div', { class: 'li arr', 'data-k': phKey(t), tabindex: 0, 'aria-label': `Move ${t}` }, handle(), h('span', { class: 'grow ell' }, t)))); return wrap.replaceChildren(bar, arrangeable(box, 'tts', draw)); }
-      box.replaceChildren(...(L.length ? L.map((t) => h('div', { class: 'li' }, h('button', { class: 'grow ell btn ghost sm', title: 'Speak in room', disabled: !ctl || !S.room?.channelId, onclick: () => speak(t) }, ic('play', 'sm'), h('span', { class: 'ell' }, t)),
-      can('sound') ? ib('music', 'Add to soundboard', () => saveTTS(t), 'ghost') : null, ib('x', 'Remove phrase', () => { PH.splice(PH.indexOf(t), 1); LS.set(phrasesKey, PH); draw(); renderSide(); }, 'ghost'))) : [h('div', { class: 'small mut' }, 'No saved phrases.')])); wrap.replaceChildren(bar, box);
+      box.replaceChildren(...(L.length ? L.map((t) => h('div', { class: 'li' }, h('button', { class: 'grow ell btn ghost sm speechAction', title: 'Speak in room', disabled: !ctl || !S.room?.channelId, onclick: () => speak(t) }, ic('play', 'sm'), h('span', { class: 'ell' }, t)),
+      can('sound') ? ib('music', 'Add to soundboard', () => saveTTS(t), 'ghost speechAction') : null, ib('x', 'Remove phrase', () => { PH.splice(PH.indexOf(t), 1); LS.set(phrasesKey, PH); draw(); renderSide(); }, 'ghost'))) : [h('div', { class: 'small mut' }, 'No saved phrases.')])); wrap.replaceChildren(speechStatus(), bar, box); updateSpeech();
     };
-    draw(); modal('Saved phrases', wrap);
+    draw(); modal('Saved phrases', wrap); updateSpeech();
   };
   return [h('div', { id: 'mvol', class: 'vols' }),
+    h('label', { class: 'f' }, 'Speech engine', h('select', { onchange: (e) => { TTSS.engine = e.target.value; save(); renderSide(); } },
+      h('option', { value: 'edge', selected: !qwen }, 'Microsoft Edge'),
+      h('option', { value: 'qwen', selected: TTSS.engine === 'qwen', disabled: !VOICES?.qwen?.length }, VOICES?.qwen?.length ? 'Qwen3-TTS · Local' : 'Qwen3-TTS · Local unavailable'),
+      h('option', { value: 'remote', selected: remote, disabled: !VOICES?.remote?.length }, VOICES?.remote?.length ? 'Qwen3-TTS · Remote PC' : 'Remote PC · Pair in Admin'))),
+    remote ? h('div', { class: 'small mut' }, presets.length ? 'Your text goes to the paired PC. Keep its Qwen server open.' : 'Pair the PC in Admin → Remote Qwen or choose another engine.') :
+    qwen ? h('div', { class: 'small mut' }, VOICES?.qwen?.length ? 'New phrases can take 30 seconds or more. Preview once for faster playback.' : 'Local speech is unavailable. Check VL_QWEN_DIR or select Edge.') :
     h('div', { class: 'seg', role: 'group', 'aria-label': 'Language' }, [['auto', 'Auto'], ['en', 'English'], ['tl', 'Tagalog'], ['taglish', 'Taglish']].map(([k, l]) => h('button', { class: TTSS.lang === k ? 'on' : '', 'aria-pressed': String(TTSS.lang === k), onclick: () => { TTSS.lang = k; TTSS.voice = ''; save(); renderSide(); } }, l))),
     ta, h('div', { class: 'row' }, cnt, h('span', { class: 'grow' }), h('span', { class: 'small mut' }, 'Ctrl+Enter to speak')),
     h('label', { class: 'f' }, 'Voice', vs),
-    h('label', { class: 'f' }, h('span', { class: 'row' }, 'Speed', h('span', { class: 'grow' }), rl), h('input', { type: 'range', min: -50, max: 50, step: 5, value: TTSS.rate, oninput: (e) => { TTSS.rate = +e.target.value; rl.textContent = `${TTSS.rate > 0 ? '+' : ''}${TTSS.rate}%`; save(); } })),
-    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: (e) => preview(e.currentTarget) }, ic('play', 'sm'), 'Preview'),
-      h('button', { class: 'btn', title: 'Save phrase', 'aria-label': 'Save phrase', onclick: () => { const t = ta.value.trim(); if (t && !PH.includes(t)) { PH.unshift(t); LS.set(phrasesKey, PH.slice(0, 20)); renderSide(); } } }, ic('plus', 'sm'), 'Save'),
-      can('sound') ? h('button', { class: 'btn', title: 'Save this text as a soundboard sound', onclick: () => saveTTS(ta.value) }, ic('music', 'sm'), 'Add to soundboard') : null,
+    qwen ? h('div', { class: 'small mut' }, hasFilipino
+      ? fil ? 'Experimental Filipino voice. Keep clips under 6 seconds. Taglish pronunciation varies.' : 'For Tagalog or Taglish, choose NOESIS in the voice list.'
+      : fil ? 'NOESIS is unavailable. Choose another voice.' : 'For Tagalog or Taglish, switch to Microsoft Edge and choose Blessica or Angelo.') :
+      TTSS.lang !== 'en' ? h('div', { class: 'small mut' }, 'Try Blessica or Angelo for Tagalog and Taglish. Preview mixed phrases to check pronunciation.') : null,
+    qwen ? null : h('label', { class: 'f' }, h('span', { class: 'row' }, 'Speed', h('span', { class: 'grow' }), rl), h('input', { type: 'range', min: -50, max: 50, step: 5, value: TTSS.rate, oninput: (e) => { TTSS.rate = +e.target.value; rl.textContent = `${TTSS.rate > 0 ? '+' : ''}${TTSS.rate}%`; save(); } })),
+    speechStatus(), previewPlayer,
+    h('div', { class: 'row' }, h('button', { class: 'btn speechAction', onclick: preview }, ic('play', 'sm'), 'Preview'),
+      h('button', { class: 'btn speechAction', title: 'Save phrase', 'aria-label': 'Save phrase', onclick: () => { const t = ta.value.trim(); if (t && !PH.includes(t)) { PH.unshift(t); LS.set(phrasesKey, PH.slice(0, 20)); renderSide(); } } }, ic('plus', 'sm'), 'Save'),
+      can('sound') ? h('button', { class: 'btn speechAction', title: 'Save this text as a soundboard sound', onclick: () => saveTTS(ta.value) }, ic('music', 'sm'), 'Add to soundboard') : null,
       h('span', { class: 'grow' })),
-    h('button', { class: 'btn pri', disabled: !ctl || !S.room?.channelId, title: !S.room?.channelId ? 'Join a voice channel first' : null, onclick: () => speak() }, ic('wave', 'sm'), 'Speak in room'),
+    h('button', { class: 'btn pri speechAction', disabled: !ctl || !S.room?.channelId, title: !S.room?.channelId ? 'Join a voice channel first' : null, onclick: () => speak() }, ic('wave', 'sm'), 'Speak in room'),
     PH.length ? h('button', { class: 'btn', onclick: phrases }, ic('list', 'sm'), `Saved phrases (${PH.length})`) : null,
     h('div', { id: 'queue' }),
   ].filter(Boolean).concat(setTimeout(renderQueue) && []);
@@ -828,18 +946,21 @@ function fxMake(k) {
   const pause = h('button', { class: 'btn icon pri', onclick: () => fc('pause') }, ic('play')), fwd = h('button', { class: 'btn icon sm ghost', title: 'Forward 5 seconds', 'aria-label': 'Forward 5 seconds', onclick: () => fc('jump', { v: 5 }) }, '+5');
   const stop = ib('stop', 'Stop', () => { monitorStop(); act('stop').catch(errT); }, 'danger');
   const many = h('button', { class: 'btn sm ghost', title: 'Sounds playing', onclick: (e) => pop(e.currentTarget, (F.list || []).map((x) => ({ icon: 'stop', label: `Stop ${x.label}`, fn: () => { monitorStop(x.label); act('stopone', { id: x.id }).catch(errT); } }))) }, ic('list', 'sm'), h('span', {}));
+  if (tts) restart.classList.add('speechAction');
   const el = h('div', { class: 'player fx' },
     h('div', { class: 'row' }, h('div', { class: 'thumb big art' }, ic(tts ? 'wave' : 'music')), h('div', { class: 'grow' }, state, title)),
     h('div', { class: 'row' }, cur, bar, tot),
     h('div', { class: 'row ctrls' }, h('span', { class: 'sp' }), restart, back, pause, fwd, stop, loop),
     h('div', { class: 'row' }, tts ? null : many, h('span', { class: 'grow' }), ic('vol', 'sm'), h('div', { style: 'width:130px' }, vol), vl));
-  const tick = () => { if (drag || !F.label) return; const d = F.dur || 0, p = Math.min(F.pos + (F.paused ? 0 : (Date.now() - t0) / 1000), d || 1e9); bar.value = p; cur.textContent = mmss(p); };
+  const tick = () => { if (drag || !F.label || F.generating) return; const d = F.dur || 0, p = Math.min(F.pos + (F.paused ? 0 : (Date.now() - t0) / 1000), d || 1e9); bar.value = p; cur.textContent = mmss(p); };
   setInterval(() => el.isConnected && tick(), 250);
   const upd = (nf) => {
     F = nf; t0 = Date.now(); const has = !!F.label, d = F.dur || 0, n = F.list?.length || 0;
-    state.textContent = !has ? 'Idle' : F.paused ? 'Paused' : 'Playing in Discord'; title.textContent = title.title = F.label || (tts ? 'Nothing speaking' : 'No sound playing');
+    state.textContent = !has ? 'Idle' : F.generating ? 'Generating speech…' : F.paused ? 'Paused' : 'Playing in Discord'; title.textContent = title.title = F.label || (tts ? 'Nothing speaking' : 'No sound playing');
     el.classList.toggle('idle', !has); bar.max = d || 1; bar.disabled = !has || !d; tot.textContent = d ? mmss(d) : '–:––'; if (!has) { bar.value = 0; cur.textContent = '0:00'; }
-    restart.disabled = pause.disabled = stop.disabled = !has; back.disabled = fwd.disabled = !has || !d;
+    stop.disabled = !has;
+    delete restart.dataset.speechLocked;
+    restart.disabled = pause.disabled = !has || !!F.generating; back.disabled = fwd.disabled = !has || !d;
     const pl = F.paused || !has; setIc(pause.firstChild, pl ? 'play' : 'pause'); pause.title = pause.ariaLabel = F.paused ? 'Resume' : 'Pause';
     stop.title = stop.ariaLabel = n > 1 ? 'Stop all sounds' : 'Stop';
     if (!tts) { loop.classList.toggle('on', !!F.loop); loop.title = F.loop ? 'Repeat: on' : 'Repeat: off'; many.style.visibility = n > 1 ? '' : 'hidden'; many.lastChild.textContent = `${n} playing`; }
@@ -913,7 +1034,7 @@ async function addNamed(name, fn) {
   for (;;) { try { await fn(name); return name; } catch (e) { if (!/already exists/.test(e.message)) throw e; name = prompt(`${e.message} Type another name:`, name); if (name == null) return null; } }
 }
 function saveTTS(t) { t = String(t || '').trim(); if (!t) return toast('Type something first', true); const name = prompt('Sound name', t.slice(0, 32)); if (name == null) return;
-  addNamed(name, (name) => act('savesound', { board: curBoard(), text: t, lang: TTSS.lang, voice: TTSS.voice, rate: TTSS.rate, name })).then((n) => { if (n != null) { toast('Added to soundboard'); loadSounds(); } }).catch(errT); }
+  addNamed(name, (name) => speechAct('savesound', { board: curBoard(), text: t, ...speechOptions(), name })).then((n) => { if (n != null) { toast('Added to soundboard'); loadSounds(); } }).catch(errT); }
 let DS = null;
 let DSK = null; // request in flight, so re-renders while loading do not fire duplicates
 async function loadDS() { const id = S.botId, g = S.guildId, k = `${id}/${g}`; if (!g) { DS = { err: 'Bot is not in a server yet.' }; return; } if (DSK === k) return; DSK = k; let d; try { d = await api(`/bots/${id}/dsounds?g=${g}`); } catch (e) { d = { err: e.message }; } finally { if (DSK === k) DSK = null; } if (id !== S.botId || g !== S.guildId) return; DS = d; if (S.tab === 'sounds') renderSide(); }
@@ -1360,9 +1481,9 @@ function renderQueue() {
   const recent = (kind) => { const L = (Q.history || []).map((x, i) => [x, i]).filter(([x]) => x.kind === kind);
     const ok = can(kind === 'tts' ? 'tts' : 'sound');
     return L.length ? [ok ? h('div', { class: 'row' }, h('span', { class: 'small mut grow' }, `${L.length} item${L.length > 1 ? 's' : ''}`), h('button', { class: 'btn sm ghost', onclick: () => clearRecent(kind === 'tts' ? 'TTS' : 'music', () => act('forget', { k: kind })) }, 'Clear all')) : null, ...L.map(([x, i]) => h('div', { class: 'li' }, ic(x.kind === 'music' ? 'head' : x.kind === 'tts' ? 'wave' : 'music', 'sm'), h('span', { class: 'ell grow' }, x.label),
-      ib('play', 'Replay', () => act('replay', { i }).catch(errT), '', !S.room?.channelId),
+      ib('play', 'Replay', () => (x.tts ? speechAct : act)('replay', { i }).catch(errT), x.tts ? 'speechAction' : '', !S.room?.channelId),
       x.tts && S.tab === 'tts' ? ib('copy', 'Put text back in the box', () => { const ta = $('#ttsin'); if (!ta) return; ta.value = x.text || x.label; ta.dispatchEvent(new Event('input')); ta.focus(); }, 'ghost') : null,
-      x.tts && can('sound') ? h('button', { class: 'btn sm ghost', title: 'Save to soundboard', onclick: () => { const name = prompt('Sound name', x.label.slice(0, 32)); if (name != null) addNamed(name, (name) => act('savesound', { board: curBoard(), i, name })).then((n) => { if (n != null) { toast('Saved to soundboard'); loadSounds(); } }).catch(errT); } }, 'Save') : null,
+      x.tts && can('sound') ? h('button', { class: 'btn sm ghost speechAction', title: 'Save to soundboard', onclick: () => { const name = prompt('Sound name', x.label.slice(0, 32)); if (name != null) addNamed(name, (name) => speechAct('savesound', { board: curBoard(), i, name })).then((n) => { if (n != null) { toast('Saved to soundboard'); loadSounds(); } }).catch(errT); } }, 'Save') : null,
       ok ? ib('x', 'Remove from recent', () => act('forget', { k: kind, i, label: x.label }).catch(errT), 'ghost') : null))].filter(Boolean) : [empty('Nothing played yet.')]; };
   if (t === 'music') { YTDRAW?.();
     const mc = (d, x = {}) => act('music', { do: d, ...x }).catch(errT);
@@ -1375,6 +1496,7 @@ function renderQueue() {
   const opts = [['recent', t === 'tts' ? 'Recent TTS' : 'Recent sounds']];
   if (t === 'sounds') { if (q.firstChild !== now || q.childNodes.length > 1) q.replaceChildren(now); return; }
   q.replaceChildren(now, opts.length > 1 ? seg(t, opts) : h('b', {}, 'Recent'), ...recent('tts'));
+  updateSpeech();
 }
 async function loadSounds() { const id = S.botId; try { const [s, b] = await Promise.all([api(`/bots/${id}/sounds`), api(`/bots/${id}/boards`)]); if (id !== S.botId) return;
     const versions = new Map(s.map(x => [x.id, x.v]));
@@ -1963,6 +2085,34 @@ function friendsBox(n) {
     h('p', { class: 'small' }, ext(GUIDE, 'Step-by-step guide'), ' · The certificate warning is normal for these links: accept it once per device.'));
 }
 
+function remoteQwenBox() {
+  const route = '/admin/remote-qwen';
+  const label = h('span', { class: 'small mut', role: 'status' }, 'Checking settings…');
+  const code = h('input', { type: 'password', autocomplete: 'off', spellcheck: false, maxlength: 160, placeholder: 'VLQ1|…', 'aria-label': 'Remote Qwen pairing code' });
+  const save = h('button', { class: 'btn pri', onclick: () => change('PUT') }, 'Test and save');
+  const forget = h('button', { class: 'btn danger', disabled: true, onclick: async () => {
+    if (await confirmBox('Disconnect the remote Qwen PC for everyone?', 'Disconnect')) change('DELETE');
+  } }, 'Disconnect');
+  let address = '';
+  async function change(method) {
+    save.disabled = forget.disabled = true;
+    if (method === 'PUT') label.textContent = 'Checking PC…';
+    try {
+      const data = await api(route, { method, body: method === 'PUT' ? { code: code.value.trim() } : undefined });
+      address = data.address;
+      if (method !== 'GET') { VOICES = null; code.value = ''; }
+      label.textContent = address ? (method === 'PUT' ? 'Connected to ' : 'Paired with ') + address : 'No PC paired';
+      code.placeholder = address ? 'Leave blank to test the paired PC' : 'VLQ1|…';
+    } catch (err) { label.textContent = err.message; }
+    finally { save.disabled = false; forget.disabled = !address; }
+  }
+  change('GET');
+  return h('div', { class: 'box col' }, h('b', {}, 'Remote Qwen'),
+    h('p', { class: 'small mut' }, 'Run Start.cmd on your PC and paste its private pairing code. Anyone using Remote PC in TTS sends their text to this computer.'),
+    h('label', { class: 'f' }, 'PC pairing code', code),
+    h('div', { class: 'row' }, save, forget), label);
+}
+
 async function renderAdmin(main) {
   let d; try { d = await api('/admin'); } catch (e) { errT(e); S.page = 'bot'; return renderMain(); }
   const upd = (id, body) => api(`/admin/accounts/${id}`, { method: 'PATCH', body }).then(() => renderAdmin(main)).catch(errT);
@@ -1973,6 +2123,7 @@ async function renderAdmin(main) {
       h('div', { class: 'box col' }, h('b', {}, 'Sign-ups'),
         h('label', { class: 'switch' }, h('span', {}, 'Allow new accounts', h('div', { class: 'small mut' }, 'Show "Create account" on the sign-in page.')), h('input', { type: 'checkbox', checked: d.settings.registration, onchange: (e) => setS({ registration: e.target.checked }) })),
         h('label', { class: 'switch' }, h('span', {}, 'Require admin approval', h('div', { class: 'small mut' }, 'New accounts wait as Pending until approved.')), h('input', { type: 'checkbox', checked: d.settings.approval, onchange: (e) => setS({ approval: e.target.checked }) }))),
+      remoteQwenBox(),
       devicesBox(),
       friendsBox(d.network),
       h('div', { class: 'box' }, h('b', {}, `Accounts (${d.accounts.length})`), h('div', { style: null, class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['User', 'Role', 'Status', 'Bots', ''].map((t) => h('th', {}, t)))),

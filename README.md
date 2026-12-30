@@ -8,7 +8,7 @@ Web panel for Discord voice bots. Hear a voice room live, talk into it from your
 - **Self-hosted** on one computer: Linux / Raspberry Pi (built and tested on a Pi 5) or Windows 10/11. Each install has its own accounts, bots and data.
 - **Bring your own bot**: every bot is a Discord application you create; VoiceLink runs it with your token.
 - **For private use**: friends, a home network or Tailscale. It is not a public multi-tenant service.
-- Not included: video or screen sharing, Discord user accounts (bots only), automated tests.
+- Not included: video or screen sharing, Discord user accounts (bots only).
 
 ## Requirements
 - Linux (Debian, Ubuntu, Raspberry Pi OS) or Windows 10/11
@@ -49,7 +49,7 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 - **Voice room**: listen live, talk (open mic or push-to-talk), per-person volume and local mute, see who speaks/streams. Join, move, leave, self mute/deafen, nickname, follow a person; mute, deafen, move or disconnect members. Record what you hear (.webm).
 - **Music** (Music tab): YouTube search (songs or playlists), YouTube / Spotify links (track, album, playlist; Spotify plays the YouTube match). Timeline, pause, ±10 s, previous/next, shuffle, repeat, volume, queue, private preview, "Listen privately" ↔ "Broadcast". Also from Discord (`/music`, with a now-playing message that has control buttons), the API and schedules. A song that fails to load is skipped (never repeated); music stops after 3 failures in a row.
 - **Auto music turn-down**: music lowers while a real person talks (Silero VAD in `models/`, via `onnxruntime-node`) or a TTS/sound plays; live level graph and on/off switch. Settings: Bot settings → Voice detection.
-- **TTS** (TTS tab): Edge neural voices; recent list (remove one or clear all), saved phrases, "Add to soundboard". Drafts clear on reload. Saved phrases and voice settings stay in this browser per account. Earlier shared phrases are no longer displayed.
+- **TTS** (TTS tab): Edge neural voices and optional [local Qwen3-TTS](docs/SETUP.md#optional-local-qwen3-tts-on-linux) for short English phrases and experimental NOESIS Filipino support, with [remote Windows CPU processing](docs/SETUP.md#remote-qwen3-tts-on-a-windows-pc) available for both; recent list (remove one or clear all), saved phrases, "Add to soundboard". Use **Cancel** in the progress panel to stop generation. Drafts clear on reload. Saved phrases and voice settings stay in this browser per account. Earlier shared phrases are no longer displayed.
 - **Soundboards** (Sounds tab): Most used, Recent (remove one or clear all; play counts stay), Custom (upload, MyInstants, Freesound, direct link), This server and Discord defaults (played by Discord's soundboard; locked sounds can play through the bot instead, with a toggle). Up to 8 sounds play at once (Bot settings: 2 to 24; more uses more CPU), each with its own stop button. Custom sounds have a player with timeline, pause, ±5 s, repeat, volume. Sounds are cached for instant replay: decoded in the bot's memory (64 MB, dropped after 30 min unused) and in the browser; a changed sound is fetched fresh.
 - **Trim custom sounds** in the web panel under **Sounds → My soundboards**. Choose **Add sound → Upload a file** or press **Edit** and pick a saved sound. Select **Trim audio** to open the same waveform timeline used by Clips. Drag across the waveform to select audio, then drag either edge to fine-tune it. You can also focus a handle and use the arrow keys or type the start and end times in seconds. Click the waveform to seek and use **Play** or **Pause** to hear the selection locally. **Reset** keeps the full audio. Saving replaces the audio on every board for that bot. Favorites, shortcuts, replays, entrances and schedules use the updated sound. Copies on other bots stay independent. Keep a copy of the original if you need it later.
 - **Sorting and profiles**: sort soundboards, Discord sounds and saved phrases by name or age, or press **Arrange** and drag. Each profile keeps its own arrangement, per account and bot (Profile menu).
@@ -115,7 +115,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 | Layout profiles per account and bot | 20 |
 | Sound upload or import | 3 MB |
 | Trimmed selection | Up to 120 seconds, saved as MP3 |
-| TTS text | 500 characters |
+| TTS text | 500 characters for Edge, 100 for Qwen English, 50 for NOESIS Filipino |
 | Clip buffer / recording / clip as sound | 5 min / 1 hour / 120 s |
 | Clip posted to Discord | about 9.5 MB (about 39 min) |
 | Kept for | clips 7 days, logins 30 days, audit log 90 days |
@@ -152,6 +152,8 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 Full history: PROJECT.md §12.
 
 ## Demo
+Run `npm run test:demo` for smoke tests with a simulated Discord bot and disposable storage. Add `-- --ui` to check panel layouts with Playwright and Chromium. Run `node scripts/test-tts-cancel.js` to test Edge cancellation and retry offline. The optional local and remote Qwen integration tests require model files and native workers.
+
 `npm run demo` shows fake servers and members (login `demo` / `demo1234`). Testing only. Demo mode defaults to 127.0.0.1 and a separate demo-data/ directory. Keep HOST local and use a disposable VL_DATA directory if overriding these defaults.
 
 ## License

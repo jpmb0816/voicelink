@@ -44,7 +44,8 @@ People the bot's owner has given access to, according to their permissions, and 
 ## Outside services
 We do not sell data. Data is sent only where a feature needs it:
 - **Discord**: to run the bot.
-- **Microsoft Edge text-to-speech**: the text to be spoken.
+- **Microsoft Edge text-to-speech** receives text when you use Edge. Local Qwen3-TTS runs on the VoiceLink server.
+- **Remote Qwen** sends speech text and voice selection over an encrypted connection to the PC paired by the administrator. The PC operator can access that text and audio. Each Qwen engine keeps up to 24 recent phrases and their audio in memory. Restarting the corresponding server clears the cache.
 - **YouTube and Spotify**: music searches and links (YouTube is reached through yt-dlp).
 - **MyInstants and Freesound**: sound searches and links.
 - **Speech-to-text model download**: the first time a clip is transcribed, the model is downloaded. No audio is sent.

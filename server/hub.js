@@ -6,6 +6,7 @@ const { readSession } = require('./auth');
 const { q, DATA, RIGHTS, PRESETS } = require('./db');
 const { FRAME } = require('./mixer');
 const audit = require('./audit');
+const jobs = require('./speech-jobs');
 
 // Same-origin check for writes and WebSockets. Behind a local proxy (TRUST_PROXY set: Tailscale Serve / Funnel,
 // Cloudflare Tunnel, Caddy...) the public address may come only in X-Forwarded-Host, so that one counts too.
@@ -17,7 +18,14 @@ function sameOrigin(req) {
 }
 
 class Hub {
-  constructor() { this.clients = new Set(); this.bots = new Map(); }
+  constructor() {
+    this.clients = new Set(); this.bots = new Map();
+    jobs.events.on('change', session => {
+      for (const c of this.clients) if (!session || c.sess === session) {
+        this.send(c, { t: 'speechProgress', status: jobs.status(c.sess) });
+      }
+    });
+  }
 
   access(acct, botId) {
     const b = this.bots.get(botId); if (!b) return null;
@@ -59,12 +67,13 @@ class Hub {
       const ip = (process.env.TRUST_PROXY && /^(::ffff:)?127\.|^::1$/.test(peer) && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || peer;
       const c = { sess: acct.hash, ip, id: crypto.randomBytes(6).toString('hex'), ws, acct, device: acct.device, botId: null, guildId: null, listening: false, role: null, alive: true };
       this.clients.add(c);
+      this.send(c, { t: 'speechProgress', status: jobs.status(c.sess) });
       this.send(c, { t: 'hello', cid: c.id, me: { id: acct.id, username: acct.username, role: acct.role } });
       ws.on('pong', () => { c.alive = true; });
       ws.on('message', (data, bin) => {
         if (bin) return this.onBinary(c, data);
         let m; try { m = JSON.parse(data); } catch { return; }
-        audit.als.run({ source: 'web', accountId: c.acct.id, actor: c.acct.username, device: c.device, ip: c.ip, action: String(m.a || m.t || '').slice(0, 30) }, () => this.onMessage(c, m)).then((r) => m.rid && this.send(c, { t: 'res', rid: m.rid, ok: true, data: r }))
+        audit.als.run({ source: 'web', accountId: c.acct.id, actor: c.acct.username, device: c.device, ip: c.ip, action: String(m.a || m.t || '').slice(0, 30) }, () => jobs.context.run({ session: c.sess }, () => this.onMessage(c, m))).then((r) => m.rid && this.send(c, { t: 'res', rid: m.rid, ok: true, data: r }))
           .catch((e) => m.rid && this.send(c, { t: 'res', rid: m.rid, ok: false, err: e.message || 'Error' }));
       });
       ws.on('close', () => { this.leaveView(c); this.clients.delete(c); });
@@ -94,6 +103,7 @@ class Hub {
     const acc = q('SELECT status, role FROM accounts WHERE id=?').get(c.acct.id);
     if (!acc || acc.status !== 'active') { c.ws.close(4001, 'disabled'); throw new Error('Account disabled.'); }
     c.acct.role = acc.role;
+    if (m.t === 'cancelSpeech') return jobs.cancel(c.sess, m.id);
     if (m.t === 'view') {
       const botId = Number(m.bot); this.leaveView(c);
       const role = this.access(c.acct, botId); if (!role) throw new Error('No access to this bot.');
@@ -127,7 +137,7 @@ class Hub {
       case 'nick': need('self'); ctl(); return b.setNick(gid, str(m.nick, 32).trim(), by);
       case 'member': need('moderate'); ctl(); return b.memberAction(gid, str(m.user, 25), str(m.action, 10), m.action === 'move' ? str(m.value, 25) : !!m.value, by);
       case 'tts': { need('tts'); ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); const text = str(m.text, 500).trim(); if (!text) throw new Error('Type something.');
-        s.enqueue({ text, lang: str(m.lang, 10), voice: str(m.voice, 64), rate: m.rate, label: text.slice(0, 60) }); b.log(`${by} queued TTS`); return; }
+        s.enqueue({ text, engine: str(m.engine, 16) || 'edge', lang: str(m.lang, 10), voice: str(m.voice, 64), rate: m.rate, label: text.slice(0, 60) }); b.log(`${by} queued TTS`); return; }
       case 'replay': { ctl(); if (!s.channelId) throw new Error('Join a voice channel first.'); const h = s.history[Number(m.i)]; if (!h) throw new Error('That item is no longer in Recent.'); need(h.text ? 'tts' : 'sound'); s.replay(Number(m.i)); b.log(`${by} replayed ${h.label}`); return; }
       case 'forget': { // clear recent: one item, or all of a kind
         if (m.k === 'tts' || m.k === 'music') { need(m.k === 'tts' ? 'tts' : 'sound'); ctl(); s.forget(m.k, m.i == null ? null : Number(m.i), str(m.label, 500)); if (m.i == null) b.log(`${by} cleared recent ${m.k === 'tts' ? 'TTS' : 'music'}`); return; }
@@ -143,7 +153,7 @@ class Hub {
           const file = await require('./boards').discordFile(String(m.id)); ctl(); if (!s.channelId) throw new Error('Join a voice channel first.');
           s.enqueue({ file, label: str(m.name, 40) || 'Discord sound', multi: !!m.multi }); b.log(`${by} played Discord sound ${str(m.name, 40)} (through the bot)`); return; }
         await b.playDiscordSound(gid, m.id, /^\d{5,25}$/.test(String(m.src)) ? m.src : null); /* real Discord soundboard: Discord plays it, no player controls */ b.log(`${by} played Discord sound ${str(m.name, 40)}`); return; }
-      case 'savesound': { need('sound'); const h = m.text ? { text: str(m.text, 500).trim(), lang: str(m.lang, 10), voice: str(m.voice, 64), rate: m.rate } : s.history[Number(m.i)]; if (!h || !h.text) throw new Error('Only TTS can be saved.');
+      case 'savesound': { need('sound'); const h = m.text ? { text: str(m.text, 500).trim(), engine: str(m.engine, 16) || 'edge', lang: str(m.lang, 10), voice: str(m.voice, 64), rate: m.rate } : s.history[Number(m.i)]; if (!h || !h.text) throw new Error('Only TTS can be saved.');
         const boards = require('./boards'); boards.checkLimit(b.id);
         const { stream } = await require('./tts').synth(h.text, h); const parts = []; for await (const c of stream) parts.push(c);
         boards.addSound(b.id, (str(m.name, 32).trim() || h.text).slice(0, 32), Buffer.concat(parts), m.board); this.toBot(b.id, { t: 'sounds' }); b.log(`${by} saved TTS as sound`); return; }
