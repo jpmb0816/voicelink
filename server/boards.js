@@ -146,9 +146,27 @@ function routes(app, { need, botAccess, wrap, hub }) {
     changed(req, res);
   }));
   app.delete('/api/bots/:id/boards/:b', need, botAccess('sound'), wrap((req, res) => { q('DELETE FROM boards WHERE id=?').run(board(req).id); changed(req, res); }));
-  app.patch('/api/bots/:id/sounds/:sid', need, botAccess('sound'), wrap((req, res) => {
+  app.patch('/api/bots/:id/sounds/:sid', need, botAccess('sound'), wrap(async (req, res) => {
     const s = sound(req), B = req.body || {};
-    tx(() => { q('UPDATE sounds SET name=?,emoji=?,color=? WHERE id=?').run(uniqueName('sounds', req.bot.id, B.name, s), cleanEmoji(B.emoji), cleanColor(B.color), s.id); if (Array.isArray(B.boards)) setBoards(req.bot.id, s.id, B.boards.slice(0, MAX_BOARDS)); });
+    const dir = path.join(DATA, 'sounds'), old = path.join(dir, s.file);
+    let file = s.file;
+    if (B.trim !== undefined) {
+      if (B.trim?.v !== s.file.slice(0, 12)) throw new Error('Sound changed. Reopen the editor.');
+      const bytes = await require('./trim')(await fs.promises.readFile(old), B.trim.start, B.trim.end);
+      if (sound(req).file !== s.file) throw new Error('Sound changed. Reopen the editor.');
+      file = crypto.randomBytes(12).toString('hex') + '.bin';
+      fs.writeFileSync(path.join(dir, file), bytes, { mode: 0o600, flag: 'wx' });
+    }
+    try {
+      tx(() => {
+        q('UPDATE sounds SET name=?,emoji=?,color=?,file=? WHERE id=?').run(uniqueName('sounds', req.bot.id, B.name, s), cleanEmoji(B.emoji), cleanColor(B.color), file, s.id);
+        if (Array.isArray(B.boards)) setBoards(req.bot.id, s.id, B.boards.slice(0, MAX_BOARDS));
+      });
+    } catch (e) {
+      if (file !== s.file) fs.rm(path.join(dir, file), () => {});
+      throw e;
+    }
+    if (file !== s.file) fs.rm(old, () => {});
     changed(req, res);
   }));
   app.put('/api/bots/:id/sounds/:sid/fav', need, botAccess('any'), wrap((req, res) => {

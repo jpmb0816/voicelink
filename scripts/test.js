@@ -51,7 +51,7 @@ function wav(sec = 0.3, hz = 660) { // a short sine tone, so no sample file is n
     bot = r.json.find((b) => String(b.id) === String(process.env.VL_BOT || r.json[0].id)); ok(bot?.status === 'online', `bot status ${bot?.status}: ${bot?.error || ''}`);
   });
   await t('health endpoint', async () => { if (!cookie) return 'skip'; const r = await req('GET', '/api/admin/health'); ok(r.status === 200, `status ${r.status}`); });
-  await t('custom sound: add board, upload, list, download, delete', async () => {
+  await t('custom sound: add board, upload, list, download, trim, delete', async () => {
     if (!bot) return 'skip'; const B = `/api/bots/${bot.id}`, name = `zz test ${Date.now() % 1e6}`;
     const bd = await req('POST', `${B}/boards`, { body: { name, emoji: '🧪' } }); ok(bd.status === 200, bd.json?.error);
     const boardId = bd.json.id ?? (await req('GET', `${B}/boards`)).json.find((x) => x.name === name)?.id;
@@ -59,6 +59,13 @@ function wav(sec = 0.3, hz = 660) { // a short sine tone, so no sample file is n
     const up = await req('POST', `${B}/sounds`, { form: fd }); ok(up.status === 200, up.json?.error);
     const s = (await req('GET', `${B}/sounds`)).json.find((x) => x.name === name); ok(s && s.boards.includes(boardId), 'not on the board');
     const f = await fetch(`${URL0}${B}/sounds/${s.id}/file?v=${s.v}`, { headers: { Cookie: cookie } }); ok(f.status === 200 && (await f.arrayBuffer()).byteLength > 1000, 'file');
+    const edit = (start, end) => req('PATCH', `${B}/sounds/${s.id}`, { body: { name, trim: { start, end, v: s.v } } });
+    ok((await edit(1, 0)).status === 400 && (await edit(0, 121)).status === 400, 'invalid trim');
+    ok((await edit(3, 4)).status === 400, 'empty trim');
+    ok((await edit(0.05, 0.2)).status === 200, 'trim sound');
+    ok((await edit(0, 0.1)).status === 400, 'stale edit');
+    const cut = (await req('GET', `${B}/sounds`)).json.find(x => x.id === s.id);
+    ok(cut.v !== s.v && cut.boards.includes(boardId), 'trim version and board');
     ok((await req('DELETE', `${B}/sounds/${s.id}`)).status === 200, 'delete sound'); ok((await req('DELETE', `${B}/boards/${boardId}`)).status === 200, 'delete board');
     ok(!(await req('GET', `${B}/sounds`)).json.some((x) => x.name === name), 'sound still there');
   });

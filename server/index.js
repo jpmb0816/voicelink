@@ -307,11 +307,13 @@ app.get('/api/bots/:id/sounds', need, botAccess('any'), (req, res) => res.json(b
 boards.routes(app, { need, botAccess, wrap, hub });
 require('./appapi').adminRoutes(app, { need, botAccess, wrap });
 clips.routes(app, { need, botAccess, wrap, hub, limited: A.limited });
-app.post('/api/bots/:id/sounds', need, botAccess('sound'), upload.single('file'), wrap((req, res) => {
+app.post('/api/bots/:id/sounds', need, botAccess('sound'), upload.single('file'), wrap(async (req, res) => {
   if (!req.file) throw fail('Pick an audio file (max 3 MB).');
   boards.checkLimit(req.bot.id);
   const name = String(req.body?.name || req.file.originalname.replace(/\.[^.]+$/, '')).trim().slice(0, 32) || 'Sound';
-  boards.addSound(req.bot.id, name, req.file.buffer, req.body?.board); hub.toBot(req.bot.id, { t: 'sounds' }); res.json({ ok: true });
+  const { start, end } = req.body;
+  const bytes = start === undefined && end === undefined ? req.file.buffer : await require('./trim')(req.file.buffer, start, end);
+  boards.addSound(req.bot.id, name, bytes, req.body?.board); hub.toBot(req.bot.id, { t: 'sounds' }); res.json({ ok: true });
 }));
 app.get('/api/sfx/search', need, wrap(async (req, res) => { if (A.limited('sfx:' + req.acct.id, 20, 6e4)) throw fail('Slow down a little.', 429); const sx = require('./sfx'); res.json(await (req.query.src === 'mi' ? sx.myinstants(req.query.q) : sx.search(req.query.q))); }));
 app.post('/api/bots/:id/sounds/import', need, botAccess('sound'), wrap(async (req, res) => {

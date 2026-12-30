@@ -51,6 +51,7 @@ By hand on either system: `npm install --omit=dev && npm run cert && npm start`.
 - **Auto music turn-down**: music lowers while a real person talks (Silero VAD in `models/`, via `onnxruntime-node`) or a TTS/sound plays; live level graph and on/off switch. Settings: Bot settings → Voice detection.
 - **TTS** (TTS tab): Edge neural voices; recent list (remove one or clear all), saved phrases, "Add to soundboard". Drafts clear on reload. Saved phrases and voice settings stay in this browser per account. Earlier shared phrases are no longer displayed.
 - **Soundboards** (Sounds tab): Most used, Recent (remove one or clear all; play counts stay), Custom (upload, MyInstants, Freesound, direct link), This server and Discord defaults (played by Discord's soundboard; locked sounds can play through the bot instead, with a toggle). Up to 8 sounds play at once (Bot settings: 2 to 24; more uses more CPU), each with its own stop button. Custom sounds have a player with timeline, pause, ±5 s, repeat, volume. Sounds are cached for instant replay: decoded in the bot's memory (64 MB, dropped after 30 min unused) and in the browser; a changed sound is fetched fresh.
+- **Trim custom sounds** in the web panel under **Sounds → My soundboards**. Choose **Add sound → Upload a file** or press **Edit** and pick a saved sound. Select **Trim audio**, set Start and End with the sliders or type seconds, then **Preview** locally. **Reset** keeps the full audio. Saving replaces the audio on every board for that bot and keeps favorites, shortcuts and entrance assignments. Keep a copy of the original if you need it later.
 - **Sorting and profiles**: sort soundboards, Discord sounds and saved phrases by name or age, or press **Arrange** and drag. Each profile keeps its own arrangement, per account and bot (Profile menu).
 - **Entrance sounds and hotkeys**: play a sound when someone joins (first 10 s, at most once a minute). In **Edit**, give a sound a one-key hotkey (works only while the page is focused and you are not typing; stored per browser).
 - **Copy sounds**: **Select** → **Copy to bot**. Needs the `sound` right on both bots; duplicates are skipped.
@@ -113,6 +114,7 @@ Install the site as an app (PWA). Audio uses Media Session controls (lock-screen
 | Sounds playing at once | 8 by default (2 to 24) |
 | Layout profiles per account and bot | 20 |
 | Sound upload or import | 3 MB |
+| Trimmed selection | Up to 120 seconds, saved as MP3 |
 | TTS text | 500 characters |
 | Clip buffer / recording / clip as sound | 5 min / 1 hour / 120 s |
 | Clip posted to Discord | about 9.5 MB (about 39 min) |

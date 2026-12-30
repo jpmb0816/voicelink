@@ -45,6 +45,31 @@ async function check(browser) {
   assert.equal(await page.locator('#stabs :focus').getAttribute('data-key'), 'tts');
   await page.keyboard.press('Home');
   assert.equal(await page.locator('#stabs :focus').getAttribute('data-key'), 'chat');
+  await page.click('#stabs [data-key=sounds]');
+  const tone = require('node:child_process').execFileSync(process.env.FFMPEG || 'ffmpeg',
+    ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=2', '-f', 'wav', 'pipe:1']);
+  await page.locator('#side input[type=file]').setInputFiles({ name: 'TrimTest.wav', mimeType: 'audio/wav', buffer: tone });
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Trim audio').click();
+  await dialog.getByLabel('Start seconds').fill('0.5');
+  await dialog.getByLabel('End seconds').fill('1.5');
+  await dialog.getByText('Preview', { exact: true }).click();
+  await dialog.getByText('Stop preview').click();
+  await dialog.getByRole('button', { name: 'Add sound' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByLabel('Edit TrimTest').click();
+  await dialog.getByText('Trim audio').click();
+  const duration = Number(await dialog.getByLabel('End seconds').inputValue());
+  assert(Math.abs(duration - 1) < 0.005, 'trimmed upload duration ' + duration);
+  await dialog.getByLabel('End seconds').fill('0.4');
+  await dialog.getByText('Save', { exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.getByLabel('Edit TrimTest').click();
+  await dialog.getByText('Trim audio').click();
+  const edited = Number(await dialog.getByLabel('End seconds').inputValue());
+  assert(Math.abs(edited - 0.4) < 0.005, 'edited duration ' + edited);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   for (const width of [1366, 981, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     const nav = width > 980 ? '#stabs' : '#mtabs';

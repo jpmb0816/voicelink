@@ -1,7 +1,7 @@
 {
   "name": "voicelink",
   "version": "1.3.0",
-  "description": "Web panel for Discord voice bots: listen, talk, music, TTS, soundboards, clips",
+  "description": "Web panel for Discord voice bots: listen, talk, music, TTS, soundboards with audio trimming, clips",
   "main": "server/index.js",
   "scripts": {
     "start": "node --env-file-if-exists=.env server/index.js",
