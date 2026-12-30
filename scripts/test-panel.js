@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 async function check(browser) {
-  const page = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width: 1366, height: 800 } });
+  const page = await browser.newPage({ ignoreHTTPSErrors: true, hasTouch: true, viewport: { width: 1366, height: 800 } });
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -51,9 +51,27 @@ async function check(browser) {
   await page.locator('#side input[type=file]').setInputFiles({ name: 'TrimTest.wav', mimeType: 'audio/wav', buffer: tone });
   const dialog = page.getByRole('dialog');
   await dialog.getByText('Trim audio').click();
-  await dialog.getByLabel('Start seconds').fill('0.5');
-  await dialog.getByLabel('End seconds').fill('1.5');
   const waveform = dialog.locator('.cwav');
+  const box = await waveform.boundingBox(), y = box.y + box.height / 2;
+  const drag = async (x, to) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 5 });
+    await page.mouse.up();
+  };
+  const startTime = dialog.getByLabel('Start seconds'), endTime = dialog.getByLabel('End seconds');
+  await drag(box.x + box.width * 0.8, box.x + box.width * 0.2);
+  assert(Math.abs(Number(await startTime.inputValue()) - 0.4) < 0.01);
+  assert(Math.abs(Number(await endTime.inputValue()) - 1.6) < 0.01);
+  for (const [key, fraction] of [['start', 0.05], ['end', -0.05]]) {
+    const grip = await waveform.getByRole('slider', { name: 'Trim ' + key }).boundingBox();
+    await drag(grip.x + 10, grip.x + 10 + box.width * fraction);
+  }
+  assert(Math.abs(Number(await startTime.inputValue()) - 0.5) < 0.01);
+  assert(Math.abs(Number(await endTime.inputValue()) - 1.5) < 0.01);
+  await startTime.fill('0.5');
+  await endTime.fill('1.5');
+  await shot('waveform');
   await waveform.click();
   const position = () => waveform.locator('i').evaluate(el => parseFloat(el.style.left));
   assert(Math.abs(await position() - 50) < 1);
@@ -69,7 +87,18 @@ async function check(browser) {
   assert(Math.abs(duration - 1) < 0.005, 'trimmed upload duration ' + duration);
   await page.setViewportSize({ width: 320, height: 720 });
   assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), 'sound editor overflows phone');
-  await dialog.getByLabel('End seconds').fill('0.4');
+  const touch = await page.context().newCDPSession(page);
+  const edge = await waveform.locator('.trimGrip.end').boundingBox();
+  const width = (await waveform.boundingBox()).width;
+  for (const [type, offset] of [['touchStart', 0], ['touchMove', -width / 2], ['touchEnd', 0]]) {
+    await touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] :
+      [{ x: edge.x + 10 + offset, y: edge.y + 25 }] });
+  }
+  await touch.detach();
+  assert(Math.abs(Number(await endTime.inputValue()) - 0.5) < 0.02);
+  assert(await dialog.locator('.trimTimes').evaluate(el => el.firstChild.offsetTop === el.lastChild.offsetTop), 'trim fields wrap');
+  await shot('waveform-phone');
+  await endTime.fill('0.4');
   await page.setViewportSize({ width: 1366, height: 800 });
   await dialog.getByText('Save', { exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
@@ -90,8 +119,11 @@ async function check(browser) {
   await page.locator('.cap').getByText('Edit', { exact: true }).click();
   await waveform.first().click();
   assert.deepEqual(await waveform.locator('i').evaluateAll(nodes => nodes.map(n => Math.round(parseFloat(n.style.left)))), [50, 50]);
-  await dialog.getByLabel('Trim start').press('ArrowRight');
-  assert.equal(await dialog.getByLabel('Trim start').inputValue(), '0.05');
+  const starts = dialog.getByRole('slider', { name: 'Trim start' });
+  await starts.first().press('ArrowRight');
+  assert.deepEqual(await starts.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-valuenow'))), ['0.05', '0.05']);
+  await starts.last().press('End');
+  assert.equal(await starts.first().getAttribute('aria-valuenow'), '1.8');
   await page.keyboard.press('Escape');
   for (const width of [1366, 981, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });

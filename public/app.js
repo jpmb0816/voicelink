@@ -1004,9 +1004,77 @@ function audioTimeline({ total, edit, at, playing, play, stop, seek, change, min
     clock.textContent = time(now) + ' / ' + time(total) + ' · selection ' + (edit.end - edit.start).toFixed(precise ? 3 : 1) + 's';
     for (const wave of waves) wave.line.style.left = now / total * 100 + '%';
   }
+  const inputs = {}, gap = Math.min(total, min);
+  const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
+  const round = v => +v.toFixed(3);
+  const limits = key => key === 'start' ? [0, round(edit.end - gap)] : [round(edit.start + gap), total];
+  function update(key, value, anchor) {
+    if (anchor === undefined) {
+      edit[key] = clamp(round(value), ...limits(key));
+    } else {
+      edit.start = clamp(round(Math.min(anchor, value)), 0, round(total - gap));
+      edit.end = clamp(round(Math.max(anchor, value)), round(edit.start + gap), total);
+    }
+    for (const [k, input] of Object.entries(inputs)) {
+      if (input.valueAsNumber !== edit[k]) input.value = edit[k];
+    }
+    change(key); redraw(); head();
+  }
+  function handle(key) {
+    return h('span', { class: 'trimGrip ' + key, role: 'slider', tabIndex: 0, 'data-edge': key,
+      'aria-label': 'Trim ' + key, title: 'Drag to trim ' + key,
+      onkeydown(e) {
+        const [low, high] = limits(key), step = e.shiftKey ? 1 : precise ? 0.001 : 0.05;
+        const next = { ArrowLeft: edit[key] - step, ArrowDown: edit[key] - step,
+          ArrowRight: edit[key] + step, ArrowUp: edit[key] + step, Home: low, End: high };
+        if (!Object.hasOwn(next, e.key)) return;
+        e.preventDefault(); e.stopPropagation(); update(key, next[e.key]);
+      } });
+  }
+  // Capture on the stationary waveform. Keep the grab offset so the edge never jumps.
+  function bindDrag(el) {
+    let drag;
+    el.onpointerdown = e => {
+      if (drag || !e.isPrimary || e.button !== 0) return;
+      const rect = el.getBoundingClientRect(), key = e.target.dataset.edge;
+      const anchor = key ? edit[key] : (e.clientX - rect.left) / rect.width * total;
+      drag = { id: e.pointerId, key, anchor, x: e.clientX, scale: total / rect.width, moved: false };
+      el.setPointerCapture(e.pointerId);
+    };
+    el.onpointermove = e => {
+      if (e.pointerId !== drag?.id) return;
+      const dx = e.clientX - drag.x;
+      if (!drag.moved && Math.abs(dx) < 3) return;
+      if (!drag.moved && playing()) stop();
+      drag.moved = true;
+      const value = drag.anchor + dx * drag.scale;
+      if (drag.key) update(drag.key, value);
+      else update('start', value, drag.anchor);
+    };
+    el.onpointerup = e => {
+      if (e.pointerId !== drag?.id) return;
+      el.onpointermove(e);
+      if (!drag.key && !drag.moved) seek(drag.anchor);
+      drag = null;
+    };
+    el.onlostpointercapture = el.onpointercancel = e => { if (drag?.id === e.pointerId) drag = null; };
+  }
   function track(peaks, muted = () => false) {
     const cv = h('canvas', { width: 600, height: 44 }), line = h('i', {});
+    const grips = [handle('start'), handle('end')];
+    const selection = h('div', { class: 'trimWindow' }, grips);
+    const el = h('div', { class: 'cwav', title: 'Click to seek or drag to select' }, cv, selection, line);
+    bindDrag(el);
     const draw = () => {
+      selection.style.left = edit.start / total * 100 + '%';
+      selection.style.right = (total - edit.end) / total * 100 + '%';
+      for (const grip of grips) {
+        const key = grip.dataset.edge, [low, high] = limits(key);
+        grip.setAttribute('aria-valuemin', low);
+        grip.setAttribute('aria-valuemax', high);
+        grip.setAttribute('aria-valuenow', edit[key]);
+        grip.setAttribute('aria-valuetext', edit[key] + ' seconds');
+      }
       const g = cv.getContext('2d'), pk = peaks(), off = muted();
       g.clearRect(0, 0, 600, 44);
       pk?.forEach((v, i) => {
@@ -1017,45 +1085,22 @@ function audioTimeline({ total, edit, at, playing, play, stop, seek, change, min
     };
     waves.push({ line, draw });
     draw();
-    const el = h('div', { class: 'cwav', title: 'Click to seek', onclick: (e) => {
-      const r = e.currentTarget.getBoundingClientRect();
-      seek((e.clientX - r.left) / r.width * total);
-    } }, cv, line);
     return { el, draw };
   }
   const redraw = () => waves.forEach(w => w.draw());
-  const inputs = {};
-  function bound(key, label) {
-    const attrs = { min: 0, max: total, step: precise ? 0.001 : 0.05, value: edit[key] };
-    const range = h('input', { type: 'range', ...attrs, 'aria-label': 'Trim ' + key });
-    const number = precise && h('input', { type: 'number', ...attrs, required: true, 'aria-label': label + ' seconds' });
-    inputs[key] = { range, number };
-    function update(value) {
-      if (key === 'start') {
-        edit.start = Math.min(value, Math.max(0, total - min));
-        edit.end = Math.max(edit.end, Math.min(total, edit.start + min));
-      } else {
-        edit.end = Math.max(value, Math.min(total, min));
-        edit.start = Math.min(edit.start, Math.max(0, edit.end - min));
-      }
-      for (const [k, input] of Object.entries(inputs)) {
-        if (precise) edit[k] = +edit[k].toFixed(3);
-        input.range.value = edit[k];
-        if (input.number && input.number.valueAsNumber !== edit[k]) input.number.value = edit[k];
-      }
-      change(key); redraw(); head();
-    }
-    range.oninput = () => update(range.valueAsNumber);
-    if (number) number.oninput = () => {
-      const v = number.valueAsNumber;
-      if (number.validity.valid && (key === 'start' ? v < edit.end : v > edit.start)) update(v);
+  function field(key, label) {
+    const input = inputs[key] = h('input', { type: 'number', min: 0, max: total, step: 0.001,
+      value: edit[key], required: true, 'aria-label': label + ' seconds' });
+    input.oninput = () => {
+      const v = input.valueAsNumber, [low, high] = limits(key);
+      if (input.validity.valid && v >= low && v <= high) update(key, v);
     };
-    return h(number ? 'div' : 'label', { class: number ? 'trimField' : 'f' }, 'Trim ' + key, number ? h('div', { class: 'row' }, range, number, 's') : range);
+    return h('label', {}, label, input, 's');
   }
-  const controls = [bound('start', 'Start'), bound('end', 'End')];
+  const controls = precise ? h('div', { class: 'trimTimes' }, field('start', 'Start'), field('end', 'End')) : null;
   btn();
   return { transport: h('div', { class: 'row' }, pb, clock), controls, track, redraw, head, btn, pb,
-    valid: () => Object.entries(inputs).every(([key, x]) => !x.number || (x.number.validity.valid && x.number.valueAsNumber === edit[key])) };
+    valid: () => Object.entries(inputs).every(([key, input]) => input.validity.valid && input.valueAsNumber === edit[key]) };
 }
 
 function soundPeaks(buf) {
@@ -1124,7 +1169,7 @@ function soundTrim(file, sound) {
       };
       status.textContent = 'Only you hear this preview.';
       el.closest('.card').classList.add('wide');
-      el.replaceChildren(timeline.transport, h('div', { class: 'ctrk' }, timeline.track(() => peaks).el), timeline.controls,
+      el.replaceChildren(timeline.transport, h('div', { class: 'ctrk' }, timeline.track(() => peaks).el, timeline.controls),
         h('div', { class: 'row' }, status, h('button', { class: 'btn sm', onclick: () => {
           stop(); stop = () => {}; read = () => undefined; el.replaceChildren(open); el.closest('.card').classList.remove('wide');
         } }, 'Reset')),
@@ -1522,7 +1567,7 @@ async function clipEditor(id, jump) {
           h('button', { class: 'btn sm', onclick: () => file('srt', L.map((l, i) => `${i + 1}\n${st(l.t)} --> ${st(l.t + l.d)}\n${l.name}: ${l.text}\n`).join('\n')) }, '.srt')) : null] : null); const bx = $('.ctxt', tr); if (bx) bx.scrollTop = y;
   }
   const root = h('div', { class: 'col' }, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('label', { class: 'switch' }, 'Keep', keep)),
-    timeline.transport, rows, h('label', { class: 'switch' }, h('span', {}, 'Skip silence', h('div', { class: 'small mut' }, 'Cuts quiet parts in playback, downloads and sounds.')), h('input', { type: 'checkbox', checked: E.skip, onchange: (e) => { E.skip = e.target.checked; save(); } })), timeline.controls,
+    timeline.transport, rows, h('label', { class: 'switch' }, h('span', {}, 'Skip silence', h('div', { class: 'small mut' }, 'Cuts quiet parts in playback, downloads and sounds.')), h('input', { type: 'checkbox', checked: E.skip, onchange: (e) => { E.skip = e.target.checked; save(); } })),
     h('div', { class: 'row cact' }, h('div', {}, fmt), h('button', { class: 'btn', onclick: () => audible() && flush().then(() => clipDownload(id, fmt.value)).catch(errT) }, ic('download', 'sm'), 'Download'),
       can('sound') ? h('button', { class: 'btn pri', onclick: () => audible() && clipSound({ ...c, name: name.value }, flush) }, ic('music', 'sm'), 'Add to soundboard') : null,
       can('chat') ? h('button', { class: 'btn', onclick: () => audible() && clipPostTo(c, flush) }, ic('send', 'sm'), 'Post to Discord') : null), tr);

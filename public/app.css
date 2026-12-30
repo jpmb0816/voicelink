@@ -21,7 +21,7 @@ a{color:var(--acc2)}
 input[type=text],input[type=password],input[type=search],select,textarea{width:100%;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:8px 11px;min-height:38px}
 textarea{resize:vertical;min-height:84px}
 input:focus,select:focus,textarea:focus{border-color:var(--acc);outline:none}
-label.f,.trimField{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--mut)}
+label.f{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--mut)}
 input[type=range]{width:100%;accent-color:var(--acc)}
 .switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;cursor:pointer}
 .switch input{appearance:none;width:38px;height:22px;border-radius:11px;background:var(--p3);border:1px solid var(--line);position:relative;cursor:pointer;flex:none;transition:background .15s}
@@ -243,17 +243,34 @@ progress{height:6px;border:0;border-radius:3px;background:var(--p3);accent-color
 .sndhead>b{min-width:max-content}
 .sndhead .btn.sm{padding:0 6px;gap:5px;font-size:12px}
 .bcols{display:flex;flex-wrap:wrap;gap:8px}.bcols button{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);background:var(--p1);cursor:pointer}.bcols button.on{outline:2px solid var(--tx);outline-offset:2px}
-.emoin{width:72px;text-align:center}.bpick{max-height:240px;overflow:auto;gap:2px}
+input.emoin{width:72px;text-align:center}.bpick{max-height:240px;overflow:auto;gap:2px}
 @media (max-width:980px){.dsgrid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}.bchip{height:38px}}
 .pvbar{z-index:70}
 .panel>.btn{flex:none}.panel>.row{flex-wrap:wrap}
 .card.wide{width:min(760px,calc(100vw - 32px));max-width:none}
-.trimField input[type=range]{flex:1;min-width:0}
-.trimField input[type=number]{width:7em;padding:5px 8px;background:var(--p1);border:1px solid var(--line);border-radius:8px;font-variant-numeric:tabular-nums}
-.trimField input[type=number]:focus{border-color:var(--acc)}
-.ctrk{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:10px;background:var(--p1);border:1px solid var(--line)}
-.ctrk .vol{width:90px;flex:none}.cwav{position:relative;cursor:pointer}.cwav canvas{display:block;width:100%;height:44px}
-.cwav i{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none}
+.trimTimes,.trimTimes label{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--mut)}
+.trimTimes{justify-content:space-between;flex-wrap:wrap}
+.trimTimes input{width:6.5em;padding:5px;background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--tx);font-variant-numeric:tabular-nums}
+.trimTimes input:focus{border-color:var(--acc)}
+@media(max-width:440px){
+  .modal .card.wide{padding:16px}
+  .trimTimes label{gap:3px}
+  .trimTimes input{width:5.5em;padding:6px 3px;appearance:textfield}
+  .trimTimes input::-webkit-inner-spin-button{appearance:none}
+}
+.ctrk{display:flex;flex-direction:column;gap:10px;padding:10px;border-radius:10px;background:var(--p1);border:1px solid var(--line)}
+.ctrk .vol{width:90px;flex:none}
+.cwav{position:relative;margin:0 20px;cursor:crosshair;touch-action:none;user-select:none;background:var(--bg)}
+.cwav canvas{display:block;width:100%;height:62px;padding:6px 0}
+.cwav i{position:absolute;top:4px;bottom:4px;width:2px;background:#fff;pointer-events:none}
+.trimWindow{position:absolute;inset-block:0;border-block:2px solid var(--acc2);background:#7b6cff1c;pointer-events:none}
+.trimGrip{position:absolute;top:-2px;bottom:-2px;width:20px;background:var(--acc2);cursor:ew-resize;pointer-events:auto;display:grid;place-items:center}
+.trimGrip.start{right:100%;border-radius:7px 0 0 7px}
+.trimGrip.end{left:100%;border-radius:0 7px 7px 0}
+.trimGrip::before{content:"";width:3px;height:20px;border-inline:2px solid #342c70}
+.trimGrip::after{content:"";position:absolute;inset:-5px 0}
+.trimGrip.start::after{left:-10px}.trimGrip.end::after{right:-10px}
+.trimGrip:hover,.trimGrip:focus-visible{background:#d4cfff}
 .cact{flex-wrap:wrap}.ctxt{display:flex;flex-direction:column;max-height:240px;overflow:auto}
 .ctxt button{display:flex;gap:8px;align-items:baseline;text-align:left;background:none;border:0;padding:5px 4px;border-radius:6px;cursor:pointer}.ctxt button:hover{background:var(--p3)}
 @media(max-width:560px){.ctrk .row{flex-wrap:wrap}.ctrk .row b{flex-basis:100%}}
