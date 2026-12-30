@@ -199,7 +199,7 @@ Everything is pushed to `main`. Nothing here has run on Windows yet; report resu
 **TTS**: English, Tagalog, Taglish neural voices; recent list (remove one or clear all; same for music and sounds), saved phrases, save as sound.
 
 **Sounds**
-- Custom boards, favourites, most used, recent, Discord's own soundboard.
+- Custom boards, audio trimming on upload and edit, local preview, favourites, most used, recent, Discord's own soundboard.
 - Add by upload, MyInstants, Freesound (needs a key) or direct link.
 - Sort by name or age, or drag into your own order (custom boards, Discord sounds, saved phrases). Layout profiles are per account and bot; the selected one is remembered per browser.
 - Select several and copy to another bot.

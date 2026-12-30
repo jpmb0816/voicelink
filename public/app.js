@@ -953,14 +953,21 @@ const BCOL = ['', '#7b6cff', '#3b9dff', '#36d399', '#f5b84a', '#ff8a4c', '#ff5d6
 const BCOL_L = ['No color', 'Purple', 'Blue', 'Green', 'Yellow', 'Orange', 'Red', 'Pink'];
 const curBoard = () => (S.boards.some((b) => 'b' + b.id === SUB.ds) ? +SUB.ds.slice(1) : null);
 // Name + emoji + color form, shared by boards and sounds.
-function lookForm(x, extra, onSave, onDel) {
+function lookForm(x, extra, onSave, onDel, onClose) {
   let color = x.color || '';
   const name = h('input', { type: 'text', maxlength: 32, value: x.name || '', placeholder: 'Name' }), emoji = h('input', { type: 'text', maxlength: 32, value: x.emoji || '', placeholder: '🎵', class: 'emoin' });
   const cols = h('div', { class: 'bcols', role: 'group', 'aria-label': 'Color' }, BCOL.map((c, i) => h('button', { type: 'button', class: c === color ? 'on' : '', style: c ? `background:${c}` : null, title: BCOL_L[i], 'aria-label': BCOL_L[i], onclick: (e) => { color = c; [...cols.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)); } })));
-  const save = async () => { if (!name.value.trim()) return toast('Enter a name', true); try { await onSave({ name: name.value, emoji: emoji.value, color }); close(); } catch (e) { errT(e); } };
+  const save = async () => {
+    if (submit.disabled) return;
+    if (!name.value.trim()) return toast('Enter a name', true);
+    submit.disabled = true;
+    try { await onSave({ name: name.value, emoji: emoji.value, color }); close(); }
+    catch (e) { errT(e); submit.disabled = false; }
+  };
+  const submit = h('button', { class: 'btn pri', onclick: save }, 'Save');
   name.addEventListener('keydown', (e) => e.key === 'Enter' && save());
   const close = modal(x.id ? `Edit ${x.name}` : 'New board', h('div', { class: 'col' }, h('div', { class: 'row' }, h('label', { class: 'f grow' }, 'Name', name), h('label', { class: 'f' }, 'Emoji', emoji)), cols, extra),
-    [onDel ? h('button', { class: 'btn danger', onclick: () => { close(); onDel(); } }, ic('trash', 'sm'), 'Delete') : null, h('button', { class: 'btn pri', onclick: save }, 'Save')]);
+    [onDel ? h('button', { class: 'btn danger', onclick: () => { close(); onDel(); } }, ic('trash', 'sm'), 'Delete') : null, submit], onClose);
   name.focus();
 }
 function editBoard(b) {
@@ -972,10 +979,89 @@ function boardMenu(el, b) {
   pop(el, [{ icon: 'tune', label: 'Name, emoji and color', fn: () => editBoard(b) }, i > 0 ? { icon: 'move', label: 'Move left', fn: () => mv(-1) } : null, i < S.boards.length - 1 ? { icon: 'move', label: 'Move right', fn: () => mv(1) } : null, '-',
     { icon: 'trash', label: 'Delete board', danger: true, fn: async () => { if (await confirmBox(`Delete board "${b.name}"? Its sounds stay in All.`, 'Delete')) api(base, { method: 'DELETE' }).then(loadSounds).catch(errT); } }]);
 }
+// Decode only when requested. Unchanged selections keep the original bytes.
+function soundTrim(file, sound) {
+  let source, read = () => undefined;
+  const stop = () => { source?.stop(); source = null; };
+  const open = h('button', { class: 'btn sm', onclick: async () => {
+    open.disabled = true;
+    try {
+      let buf;
+      if (file) {
+        await audio.ensure();
+        buf = await audio.ctx.decodeAudioData(await file.arrayBuffer());
+      } else buf = await sndBuf(sndUrl(sound));
+      if (!el.isConnected) return;
+      const max = Math.ceil(buf.duration * 1000) / 1000;
+      const status = h('span', { class: 'small mut grow', role: 'status' });
+      function bound(label, value) {
+        const attrs = { min: 0, max, step: 0.001, value };
+        const number = h('input', { type: 'number', ...attrs, style: 'width:7em', 'aria-label': label + ' seconds' });
+        const range = h('input', { type: 'range', ...attrs, class: 'grow', style: 'width:0;min-width:50px', 'aria-label': label });
+        range.oninput = () => { number.value = range.value; update(); };
+        number.oninput = () => { range.value = number.value; update(); };
+        return { number, row: h('div', { class: 'row' }, label, range, number, 's') };
+      }
+      const first = bound('Start', 0), last = bound('End', max);
+      read = () => {
+        const start = first.number.valueAsNumber, end = last.number.valueAsNumber;
+        if (start === 0 && end === max) return;
+        if (!(start >= 0 && start < end && end <= max && end <= start + 120))
+          throw new Error('Select up to 120 seconds within the sound.');
+        return { start, end, v: sound?.v };
+      };
+      const play = h('button', { class: 'btn sm', onclick: async () => {
+        if (source) return stop();
+        try {
+          await audio.ensure();
+          if (!el.isConnected) return;
+          const node = audio.ctx.createBufferSource();
+          node.buffer = buf; node.connect(audio.ctx.destination);
+          node.onended = () => { if (source === node) source = null; if (!source) play.textContent = 'Preview'; };
+          node.start(0, first.number.valueAsNumber, last.number.valueAsNumber - first.number.valueAsNumber);
+          source = node; play.textContent = 'Stop preview';
+        } catch (e) { errT(e); }
+      } }, 'Preview');
+      function update() {
+        stop();
+        try {
+          const cut = read();
+          status.textContent = cut ? 'Keep ' + (cut.end - cut.start).toFixed(3) + ' s' : 'Full sound';
+          play.disabled = false;
+        } catch (e) { status.textContent = e.message; play.disabled = true; }
+      }
+      el.replaceChildren(first.row, last.row, h('div', { class: 'row' }, status, play,
+        h('button', { class: 'btn sm', onclick: () => { stop(); read = () => undefined; el.replaceChildren(open); } }, 'Reset')),
+        sound ? h('small', { class: 'mut' }, 'Saving a trim permanently replaces this sound on every board.') : null);
+      update();
+    } catch { toast('This browser could not decode the audio for trimming.', true); }
+    finally { open.disabled = false; }
+  } }, 'Trim audio');
+  const el = h('div', { class: 'col' }, open);
+  return { el, stop, read: () => read() };
+}
+function uploadSound(file) {
+  if (file.size > 3 * 1024 * 1024) return toast('Pick an audio file up to 3 MB.', true);
+  const board = curBoard(), url = '/bots/' + S.botId + '/sounds', trim = soundTrim(file);
+  const name = h('input', { type: 'text', maxlength: 32, value: file.name.replace(/\.[^.]+$/, '').slice(0, 32) });
+  const save = h('button', { class: 'btn pri', onclick: async () => {
+    save.disabled = true;
+    try {
+      const fd = new FormData(), cut = trim.read();
+      fd.append('file', file); fd.append('name', name.value);
+      if (board) fd.append('board', board);
+      if (cut) { fd.append('start', cut.start); fd.append('end', cut.end); }
+      await api(url, { method: 'POST', form: fd });
+      close(); toast('Sound added'); loadSounds();
+    } catch (e) { errT(e); save.disabled = false; }
+  } }, 'Add sound');
+  const close = modal('Add sound', h('div', { class: 'col' }, h('label', { class: 'f' }, 'Name', name), trim.el), [save], trim.stop);
+}
 function editSound(x) {
+  const trim = soundTrim(null, x);
   const on = new Set(x.boards), base = `/bots/${S.botId}/sounds/${x.id}`, hk = hkField(x);
-  lookForm(x, h('div', { class: 'col' }, hk.el, S.boards.length ? h('div', { class: 'col bpick' }, h('b', {}, 'Show on boards'), S.boards.map((b) => h('label', { class: 'switch' }, `${b.emoji || ''} ${b.name}`, h('input', { type: 'checkbox', checked: on.has(b.id), onchange: (e) => (e.target.checked ? on.add(b.id) : on.delete(b.id)) })))) : null),
-    async (v) => { hk.commit(); await api(base, { method: 'PATCH', body: { ...v, boards: [...on] } }); await loadSounds(); }, () => delSound(x));
+  lookForm(x, h('div', { class: 'col' }, trim.el, hk.el, S.boards.length ? h('div', { class: 'col bpick' }, h('b', {}, 'Show on boards'), S.boards.map((b) => h('label', { class: 'switch' }, `${b.emoji || ''} ${b.name}`, h('input', { type: 'checkbox', checked: on.has(b.id), onchange: (e) => (e.target.checked ? on.add(b.id) : on.delete(b.id)) })))) : null),
+    async (v) => { await api(base, { method: 'PATCH', body: { ...v, boards: [...on], trim: trim.read() } }); hk.commit(); await loadSounds(); }, () => delSound(x), trim.stop);
 }
 async function delSound(x) { if (await confirmBox(`Delete sound "${x.name}" from every board?`, 'Delete')) api(`/bots/${S.botId}/sounds/${x.id}`, { method: 'DELETE' }).then(() => { TOP = null; REC = null; loadSounds(); }).catch(errT); }
 const favSound = (x) => api(`/bots/${S.botId}/sounds/${x.id}/fav`, { method: 'PUT', body: { on: !x.fav } }).then(loadSounds).catch(errT);
@@ -1000,7 +1086,7 @@ function monitor(url, name) {
 }
 function monitorStop(name) { MON = MON.filter((m) => { if (name != null && m.name !== name) return true; try { m.src.stop(); } catch {} return false; }); }
 function sndCard({ key, name, emo, title, off, locked, play, pv, del, badge, color, fav, onFav, edit, sel, hk, rm, url }) {
-  return h('div', { class: 'dscard' + (locked ? ' locked' : '') + (off ? ' off' : '') + (edit ? ' edit' : '') + (sel ? ' sel' : ''), title, style: color ? `--c:${color}` : null, onpointerenter: url && !off ? () => warm(url) : null, onfocusin: url && !off ? () => warm(url) : null },
+  return h('div', { class: 'dscard' + (locked ? ' locked' : '') + (off ? ' off' : '') + (edit ? ' edit' : '') + (sel ? ' sel' : ''), title, 'data-audio': url, style: color ? `--c:${color}` : null, onpointerenter: url && !off ? () => warm(url) : null, onfocusin: url && !off ? () => warm(url) : null },
     h('button', { class: 'dsplay', disabled: off, 'aria-pressed': sel == null ? null : String(sel), 'aria-label': sel != null ? `Select ${name}` : edit ? `Edit ${name}` : `Play ${name} in Discord`, onclick: (e) => { const c = e.currentTarget.parentNode; c.classList.add('hit'); setTimeout(() => c.classList.remove('hit'), 400); play(); } }, emo, h('span', { class: 'dsname ell' }, name)),
     pv ? ib('head', `Preview ${name} (only you hear it)`, (e) => { e.currentTarget.dataset.name = name; pv(e.currentTarget); }, 'ghost dspv' + (PV?.id === key ? ' on' : '')) : null,
     del ? ib('trash', `Delete ${name}`, del, 'ghost dsdel') : onFav ? ib('star', fav ? `Remove ${name} from favorites` : `Add ${name} to favorites`, onFav, 'ghost dsdel dsfav' + (fav ? ' on' : '')) : null, locked ? h('span', { class: 'dslock' }, ic('lock', 'sm')) : null, rm ? ib('x', `Remove ${name} from recent`, rm, 'ghost dsdel dsrm') : null, badge || hk ? h('span', { class: 'dsbadge' }, [hk && hkName(hk), badge].filter(Boolean).join(' · ')) : null);
@@ -1153,8 +1239,7 @@ async function loadSounds() { const id = S.botId; try { const [s, b] = await Pro
 function soundsPanel() {
   const ctl = can('sound');
   const file = h('input', { type: 'file', accept: 'audio/*,video/mp4,video/webm', class: 'hide', onchange: async (e) => {
-    const f = e.target.files[0]; if (!f) return; const board = curBoard();
-    try { const n = await addNamed(f.name.replace(/\.[^.]+$/, ''), (name) => { const fd = new FormData(); fd.append('file', f); fd.append('name', name); if (board) fd.append('board', board); return api(`/bots/${S.botId}/sounds`, { method: 'POST', form: fd }); }); if (n != null) { toast('Sound added'); loadSounds(); } } catch (x) { errT(x); } e.target.value = '';
+    const f = e.target.files[0]; e.target.value = ''; if (f) uploadSound(f);
   } });
   const cust = SUB.snd !== 'dc';
   return [
@@ -1446,7 +1531,7 @@ function hookModal() {
     [h('button', { class: 'btn', onclick: () => close() }, 'Cancel'), h('button', { class: 'btn pri', onclick: () => api(`/bots/${S.botId}/hooks`, { method: 'POST', body: { url: url.value.trim(), events: [...sel] } }).then((r) => { close(); loadInteg(); secretModal('Webhook added', 'Signing secret', r.secret); }).catch(errT) }, 'Add')]);
 }
 const RIGHT_L = { listen: 'Listen', chat: 'Room chat', talk: 'Talk (mic)', tts: 'TTS', sound: 'Soundboard', move: 'Join / move / leave', self: 'Mute, deafen, nickname', moderate: 'Moderate members', follow: 'Follow users', schedule: 'Schedules', record: 'Record & clips' };
-const RIGHT_D = { listen: 'Hear the voice room', chat: 'Read and send room chat', talk: 'Speak through the bot', tts: 'Send text-to-speech', sound: 'Play and upload sounds, control music', move: 'Control where the bot is', self: 'Bot mute, deafen and nickname', moderate: 'Server mute, move, disconnect people', follow: 'Make the bot follow someone', schedule: 'Create and run schedules', record: 'Record everyone, edit, download and delete clips' };
+const RIGHT_D = { listen: 'Hear the voice room', chat: 'Read and send room chat', talk: 'Speak through the bot', tts: 'Send text-to-speech', sound: 'Play, upload and trim sounds, control music', move: 'Control where the bot is', self: 'Bot mute, deafen and nickname', moderate: 'Server mute, move, disconnect people', follow: 'Make the bot follow someone', schedule: 'Create and run schedules', record: 'Record everyone, edit, download and delete clips' };
 const ACC = { // permission -> icon, name, what it allows
   commands: ['list', 'Commands', 'All /vl commands: join, leave, TTS, stop and more (not music).'],
   music: ['music', 'Music player', 'Only music: /music, the player buttons, /vl music, skip and pause.'],
