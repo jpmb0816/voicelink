@@ -49,15 +49,24 @@ async function check(browser) {
   await dialog.getByText('Trim audio').click();
   await dialog.getByLabel('Start seconds').fill('0.5');
   await dialog.getByLabel('End seconds').fill('1.5');
-  await dialog.getByText('Preview', { exact: true }).click();
-  await dialog.getByText('Stop preview').click();
+  const waveform = dialog.locator('.cwav');
+  await waveform.click();
+  const position = () => waveform.locator('i').evaluate(el => parseFloat(el.style.left));
+  assert(Math.abs(await position() - 50) < 1);
+  await dialog.getByText('Play', { exact: true }).click();
+  await page.waitForFunction(() => parseFloat(document.querySelector('.cwav i').style.left) > 51);
+  await dialog.getByText('Pause', { exact: true }).click();
+  assert(await position() > 51);
   await dialog.getByRole('button', { name: 'Add sound' }).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await page.getByLabel('Edit TrimTest').click();
   await dialog.getByText('Trim audio').click();
   const duration = Number(await dialog.getByLabel('End seconds').inputValue());
   assert(Math.abs(duration - 1) < 0.005, 'trimmed upload duration ' + duration);
+  await page.setViewportSize({ width: 320, height: 720 });
+  assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), 'sound editor overflows phone');
   await dialog.getByLabel('End seconds').fill('0.4');
+  await page.setViewportSize({ width: 1366, height: 800 });
   await dialog.getByText('Save', { exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   await page.getByLabel('Edit TrimTest').click();
@@ -66,6 +75,20 @@ async function check(browser) {
   assert(Math.abs(edited - 0.4) < 0.005, 'edited duration ' + edited);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Done', exact: true }).click();
+  // The clip editor uses the same timeline with multiple synchronized speaker tracks.
+  const clip = { id: 42, name: 'Timeline test', len: 2000, tracks: [{ uid: '1', name: 'A' }, { uid: '2', name: 'B' }],
+    edit: { start: 0, end: 2, t: { 1: { vol: 1 }, 2: { vol: 1 } } } };
+  await page.route('**/clips?g=*', route => route.fulfill({ json: { list: [clip] } }));
+  await page.route('**/clips/42', route => route.fulfill({ json: clip }));
+  await page.route('**/clips/42/peaks/*', route => route.fulfill({ json: Array(600).fill(40) }));
+  await page.route('**/clips/42/t/*', route => route.fulfill({ body: tone, contentType: 'audio/wav' }));
+  await page.click('#stabs [data-key=clips]');
+  await page.locator('.cap').getByText('Edit', { exact: true }).click();
+  await waveform.first().click();
+  assert.deepEqual(await waveform.locator('i').evaluateAll(nodes => nodes.map(n => Math.round(parseFloat(n.style.left)))), [50, 50]);
+  await dialog.getByLabel('Trim start').press('ArrowRight');
+  assert.equal(await dialog.getByLabel('Trim start').inputValue(), '0.05');
+  await page.keyboard.press('Escape');
   for (const width of [1366, 981, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     const nav = width > 980 ? '#stabs' : '#mtabs';

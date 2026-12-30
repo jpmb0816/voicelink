@@ -86,9 +86,23 @@ async function discordFile(id) {
   fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tmp, buf); fs.renameSync(tmp, file); return file;
 }
 function playEntrance(s, uid) {
-  const r = q('SELECT s.name,s.file FROM entrances e JOIN sounds s ON s.id=e.sound_id WHERE e.bot_id=? AND e.guild_id=? AND e.user_id=?').get(s.bot.id, s.guildId, uid); if (!r) return;
-  const m = (s.entT ||= new Map()), now = Date.now(); if (now - (m.get(uid) || 0) < 6e4) return; m.set(uid, now);
-  setTimeout(() => { try { if (s.channelId && !s.playing) s.enqueue({ file: path.join(DATA, 'sounds', r.file), label: r.name, max: 10 }); } catch {} }, 1000); // let them connect first
+  // Resolve after the delay so a trim during connection uses the current file.
+  setTimeout(() => {
+    if (!s.channelId || s.playing) return;
+    const r = q('SELECT s.name,s.file FROM entrances e JOIN sounds s ON s.id=e.sound_id WHERE e.bot_id=? AND e.guild_id=? AND e.user_id=?').get(s.bot.id, s.guildId, uid);
+    if (!r) return;
+    const m = (s.entT ||= new Map()), now = Date.now(); if (now - (m.get(uid) || 0) < 6e4) return; m.set(uid, now);
+    try { s.enqueue({ file: path.join(DATA, 'sounds', r.file), label: r.name, max: 10 }); } catch {}
+  }, 1000);
+}
+
+// History and repeat hold file paths, unlike boards and schedules which reference the sound ID.
+function updateReplays(items, old, file, name) {
+  let changed = false;
+  for (const item of items) if (item?.file === old) {
+    item.file = file; item.label = name; delete item.ss; changed = true;
+  }
+  return changed;
 }
 
 function routes(app, { need, botAccess, wrap, hub }) {
@@ -157,16 +171,33 @@ function routes(app, { need, botAccess, wrap, hub }) {
       file = crypto.randomBytes(12).toString('hex') + '.bin';
       fs.writeFileSync(path.join(dir, file), bytes, { mode: 0o600, flag: 'wx' });
     }
+    const next = path.join(dir, file);
+    let name;
     try {
       tx(() => {
-        q('UPDATE sounds SET name=?,emoji=?,color=?,file=? WHERE id=?').run(uniqueName('sounds', req.bot.id, B.name, s), cleanEmoji(B.emoji), cleanColor(B.color), file, s.id);
+        name = uniqueName('sounds', req.bot.id, B.name, s);
+        q('UPDATE sounds SET name=?,emoji=?,color=?,file=? WHERE id=?').run(name, cleanEmoji(B.emoji), cleanColor(B.color), file, s.id);
+        if (file !== s.file) {
+          const saved = q('SELECT guild_id,data FROM sess_state WHERE bot_id=? AND instr(data,?)>0').all(req.bot.id, s.file);
+          for (const row of saved) {
+            const state = JSON.parse(row.data);
+            if (updateReplays(state.history || [], old, next, name))
+              q('UPDATE sess_state SET data=? WHERE bot_id=? AND guild_id=?').run(JSON.stringify(state), req.bot.id, row.guild_id);
+          }
+        }
         if (Array.isArray(B.boards)) setBoards(req.bot.id, s.id, B.boards.slice(0, MAX_BOARDS));
       });
     } catch (e) {
       if (file !== s.file) fs.rm(path.join(dir, file), () => {});
       throw e;
     }
-    if (file !== s.file) fs.rm(old, () => {});
+    if (file !== s.file) {
+      for (const session of req.bot.sessions.values()) {
+        const items = [...session.history, ...session.queue, session.playing, ...(session.layers || []).map(l => l.item)];
+        if (updateReplays(items, old, next, name)) session.emitQueue();
+      }
+      fs.rm(old, () => {});
+    }
     changed(req, res);
   }));
   app.put('/api/bots/:id/sounds/:sid/fav', need, botAccess('any'), wrap((req, res) => {

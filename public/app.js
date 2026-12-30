@@ -979,10 +979,92 @@ function boardMenu(el, b) {
   pop(el, [{ icon: 'tune', label: 'Name, emoji and color', fn: () => editBoard(b) }, i > 0 ? { icon: 'move', label: 'Move left', fn: () => mv(-1) } : null, i < S.boards.length - 1 ? { icon: 'move', label: 'Move right', fn: () => mv(1) } : null, '-',
     { icon: 'trash', label: 'Delete board', danger: true, fn: async () => { if (await confirmBox(`Delete board "${b.name}"? Its sounds stay in All.`, 'Delete')) api(base, { method: 'DELETE' }).then(loadSounds).catch(errT); } }]);
 }
+// Shared by the multitrack clip editor and single-file sound editor.
+// The caller owns playback and persistence. All tracks share one selection and clock.
+function audioTimeline({ total, edit, at, playing, play, stop, seek, change, min = 0.001, precise = false }) {
+  const waves = [], clock = h('span', { class: 'mut small' });
+  const pb = h('button', { class: 'btn pri', onclick: async () => {
+    try { if (playing()) stop(); else await play(); } catch (e) { errT(e); }
+  } });
+  function btn() { pb.replaceChildren(ic(playing() ? 'pause' : 'play', 'sm'), playing() ? 'Pause' : 'Play'); }
+  function head() {
+    const now = Math.min(total, at());
+    const time = (s) => precise ? s.toFixed(3) + 's' : dur(s);
+    clock.textContent = time(now) + ' / ' + time(total) + ' · selection ' + (edit.end - edit.start).toFixed(precise ? 3 : 1) + 's';
+    for (const wave of waves) wave.line.style.left = now / total * 100 + '%';
+  }
+  function track(peaks, muted = () => false) {
+    const cv = h('canvas', { width: 600, height: 44 }), line = h('i', {});
+    const draw = () => {
+      const g = cv.getContext('2d'), pk = peaks(), off = muted();
+      g.clearRect(0, 0, 600, 44);
+      pk?.forEach((v, i) => {
+        const s = i / pk.length * total, y = Math.max(1, Math.min(42, v * 0.6));
+        g.fillStyle = off || s < edit.start || s >= edit.end ? '#3a4252' : '#7b6cff';
+        g.fillRect(i, 22 - y / 2, 1, y);
+      });
+    };
+    waves.push({ line, draw });
+    draw();
+    const el = h('div', { class: 'cwav', title: 'Click to seek', onclick: (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      seek((e.clientX - r.left) / r.width * total);
+    } }, cv, line);
+    return { el, draw };
+  }
+  const redraw = () => waves.forEach(w => w.draw());
+  const inputs = {};
+  function bound(key, label) {
+    const attrs = { min: 0, max: total, step: precise ? 0.001 : 0.05, value: edit[key] };
+    const range = h('input', { type: 'range', ...attrs, 'aria-label': 'Trim ' + key });
+    const number = precise && h('input', { type: 'number', ...attrs, required: true, 'aria-label': label + ' seconds' });
+    inputs[key] = { range, number };
+    function update(value) {
+      if (key === 'start') {
+        edit.start = Math.min(value, Math.max(0, total - min));
+        edit.end = Math.max(edit.end, Math.min(total, edit.start + min));
+      } else {
+        edit.end = Math.max(value, Math.min(total, min));
+        edit.start = Math.min(edit.start, Math.max(0, edit.end - min));
+      }
+      for (const [k, input] of Object.entries(inputs)) {
+        if (precise) edit[k] = +edit[k].toFixed(3);
+        input.range.value = edit[k];
+        if (input.number && input.number.valueAsNumber !== edit[k]) input.number.value = edit[k];
+      }
+      change(key); redraw(); head();
+    }
+    range.oninput = () => update(range.valueAsNumber);
+    if (number) number.oninput = () => {
+      const v = number.valueAsNumber;
+      if (number.validity.valid && (key === 'start' ? v < edit.end : v > edit.start)) update(v);
+    };
+    return h(number ? 'div' : 'label', { class: number ? 'trimField' : 'f' }, 'Trim ' + key, number ? h('div', { class: 'row' }, range, number, 's') : range);
+  }
+  const controls = [bound('start', 'Start'), bound('end', 'End')];
+  btn();
+  return { transport: h('div', { class: 'row' }, pb, clock), controls, track, redraw, head, btn, pb,
+    valid: () => Object.entries(inputs).every(([key, x]) => !x.number || (x.number.validity.valid && x.number.valueAsNumber === edit[key])) };
+}
+
+function soundPeaks(buf) {
+  const peaks = new Float32Array(600);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const samples = buf.getChannelData(c);
+    for (let i = 0; i < peaks.length; i++) {
+      const end = Math.floor((i + 1) * samples.length / peaks.length);
+      let peak = 0;
+      for (let j = Math.floor(i * samples.length / peaks.length); j < end; j++) peak = Math.max(peak, Math.abs(samples[j]));
+      peaks[i] = Math.max(peaks[i], peak * 70);
+    }
+  }
+  return peaks;
+}
+
 // Decode only when requested. Unchanged selections keep the original bytes.
 function soundTrim(file, sound) {
   let source, read = () => undefined;
-  const stop = () => { source?.stop(); source = null; };
+  let stop = () => {};
   const open = h('button', { class: 'btn sm', onclick: async () => {
     open.disabled = true;
     try {
@@ -992,53 +1074,56 @@ function soundTrim(file, sound) {
         buf = await audio.ctx.decodeAudioData(await file.arrayBuffer());
       } else buf = await sndBuf(sndUrl(sound));
       if (!el.isConnected) return;
-      const max = Math.ceil(buf.duration * 1000) / 1000;
-      const status = h('span', { class: 'small mut grow', role: 'status' });
-      function bound(label, value) {
-        const attrs = { min: 0, max, step: 0.001, value };
-        const number = h('input', { type: 'number', ...attrs, style: 'width:7em', 'aria-label': label + ' seconds' });
-        const range = h('input', { type: 'range', ...attrs, class: 'grow', style: 'width:0;min-width:50px', 'aria-label': label });
-        range.oninput = () => { number.value = range.value; update(); };
-        number.oninput = () => { range.value = number.value; update(); };
-        return { number, row: h('div', { class: 'row' }, label, range, number, 's') };
+      const total = Math.ceil(buf.duration * 1000) / 1000, edit = { start: 0, end: total };
+      const peaks = soundPeaks(buf), status = h('small', { class: 'mut grow', role: 'status' });
+      let pos = 0, origin = 0, frame;
+      const at = () => source ? Math.min(edit.end, audio.ctx.currentTime - origin) : pos;
+      stop = () => {
+        pos = at(); cancelAnimationFrame(frame);
+        if (source) { source.onended = null; source.stop(); source = null; }
+        timeline.btn(); timeline.head();
+      };
+      function tick() { timeline.head(); if (source) frame = requestAnimationFrame(tick); }
+      function play() {
+        if (pos < edit.start || pos >= edit.end) pos = edit.start;
+        audio.ctx.resume().catch(errT);
+        const node = audio.ctx.createBufferSource();
+        node.buffer = buf; node.connect(audio.ctx.destination);
+        node.onended = () => { if (source === node) { source = null; pos = edit.start; stop(); } };
+        node.start(0, pos, edit.end - pos);
+        source = node; origin = audio.ctx.currentTime - pos;
+        timeline.btn(); tick();
       }
-      const first = bound('Start', 0), last = bound('End', max);
+      function seek(s) {
+        const resume = !!source;
+        stop(); pos = Math.min(edit.end, Math.max(edit.start, s));
+        if (resume) play(); else timeline.head();
+      }
+      const timeline = audioTimeline({ total, edit, at, playing: () => !!source, play, stop, seek, precise: true,
+        change(key) {
+          seek(key === 'start' || at() >= edit.end ? edit.start : at());
+          status.textContent = edit.end > edit.start + 120 && (edit.start || edit.end !== total) ? 'Select up to 120 seconds.' : 'Only you hear this preview.';
+        } });
       read = () => {
-        const start = first.number.valueAsNumber, end = last.number.valueAsNumber;
-        if (start === 0 && end === max) return;
-        if (!(start >= 0 && start < end && end <= max && end <= start + 120))
-          throw new Error('Select up to 120 seconds within the sound.');
+        const { start, end } = edit;
+        if (!timeline.valid()) throw new Error('Enter valid times within the sound.');
+        if (start === 0 && end === total) return;
+        if (end > start + 120) throw new Error('Select up to 120 seconds.');
         return { start, end, v: sound?.v };
       };
-      const play = h('button', { class: 'btn sm', onclick: async () => {
-        if (source) return stop();
-        try {
-          await audio.ensure();
-          if (!el.isConnected) return;
-          const node = audio.ctx.createBufferSource();
-          node.buffer = buf; node.connect(audio.ctx.destination);
-          node.onended = () => { if (source === node) source = null; if (!source) play.textContent = 'Preview'; };
-          node.start(0, first.number.valueAsNumber, last.number.valueAsNumber - first.number.valueAsNumber);
-          source = node; play.textContent = 'Stop preview';
-        } catch (e) { errT(e); }
-      } }, 'Preview');
-      function update() {
-        stop();
-        try {
-          const cut = read();
-          status.textContent = cut ? 'Keep ' + (cut.end - cut.start).toFixed(3) + ' s' : 'Full sound';
-          play.disabled = false;
-        } catch (e) { status.textContent = e.message; play.disabled = true; }
-      }
-      el.replaceChildren(first.row, last.row, h('div', { class: 'row' }, status, play,
-        h('button', { class: 'btn sm', onclick: () => { stop(); read = () => undefined; el.replaceChildren(open); } }, 'Reset')),
+      status.textContent = 'Only you hear this preview.';
+      el.closest('.card').classList.add('wide');
+      el.replaceChildren(timeline.transport, h('div', { class: 'ctrk' }, timeline.track(() => peaks).el), timeline.controls,
+        h('div', { class: 'row' }, status, h('button', { class: 'btn sm', onclick: () => {
+          stop(); stop = () => {}; read = () => undefined; el.replaceChildren(open); el.closest('.card').classList.remove('wide');
+        } }, 'Reset')),
         sound ? h('small', { class: 'mut' }, 'Saving a trim permanently replaces this sound on every board.') : null);
-      update();
+      timeline.head();
     } catch { toast('This browser could not decode the audio for trimming.', true); }
     finally { open.disabled = false; }
   } }, 'Trim audio');
   const el = h('div', { class: 'col' }, open);
-  return { el, stop, read: () => read() };
+  return { el, stop: () => stop(), read: () => read() };
 }
 function uploadSound(file) {
   if (file.size > 3 * 1024 * 1024) return toast('Pick an audio file up to 3 MB.', true);
@@ -1235,7 +1320,13 @@ function renderQueue() {
   if (t === 'sounds') { if (q.firstChild !== now || q.childNodes.length > 1) q.replaceChildren(now); return; }
   q.replaceChildren(now, opts.length > 1 ? seg(t, opts) : h('b', {}, 'Recent'), ...recent('tts'));
 }
-async function loadSounds() { const id = S.botId; try { const [s, b] = await Promise.all([api(`/bots/${id}/sounds`), api(`/bots/${id}/boards`)]); if (id !== S.botId) return; S.sounds = s; S.boards = b; if (S.tab === 'sounds') renderSide(); else renderQueue(); } catch {} }
+async function loadSounds() { const id = S.botId; try { const [s, b] = await Promise.all([api(`/bots/${id}/sounds`), api(`/bots/${id}/boards`)]); if (id !== S.botId) return;
+    const versions = new Map(s.map(x => [x.id, x.v]));
+    for (const old of S.sounds) if (versions.get(old.id) !== old.v) {
+      BUF.delete(sndUrl(old));
+      if (PV?.id === old.id) preview(PV.id, PV.b);
+    }
+    S.sounds = s; S.boards = b; if (S.tab === 'sounds') renderSide(); else renderQueue(); } catch {} }
 function soundsPanel() {
   const ctl = can('sound');
   const file = h('input', { type: 'file', accept: 'audio/*,video/mp4,video/webm', class: 'hide', onchange: async (e) => {
@@ -1386,27 +1477,24 @@ async function clipEditor(id, jump) {
     if (ctx.currentTime - lastFix > 1) { lastFix = ctx.currentTime; for (const p of P.values()) if (p.el.readyState >= 2 && Math.abs(p.el.currentTime - now) > 0.1) { p.el.currentTime = now; if (p.el.paused) p.el.play().catch(() => {}); } }
     head(); requestAnimationFrame(tick);
   }
-  const pb = h('button', { class: 'btn pri', onclick: () => (playing ? stop() : play().catch(errT)) }), btn = () => pb.replaceChildren(ic(playing ? 'pause' : 'play', 'sm'), playing ? 'Pause' : 'Play');
-  const clock = h('span', { class: 'mut small' }), head = () => { clock.textContent = `${dur(at())} / ${dur(total)} · selection ${(E.end - E.start).toFixed(1)}s`; for (const p of P.values()) p.hd.style.left = at() / total * 100 + '%'; };
-  function draw(u) {
-    const p = P.get(u), cv = p.cv, g = cv.getContext('2d'), n = p.pk?.length || 1, off = E.t[u].mute; g.clearRect(0, 0, 600, 44);
-    (p.pk || [0]).forEach((v, i) => { const s = i / n * total; g.fillStyle = off || s < E.start || s > E.end ? '#3a4252' : '#7b6cff'; const y = Math.max(1, Math.min(42, v * 0.6)); g.fillRect(i, 22 - y / 2, 1, y); });
-  }
-  const sync = () => { gains(); for (const t of c.tracks) { draw(t.uid); const b = P.get(t.uid).mb; b.replaceChildren(ic(E.t[t.uid].mute ? 'vol-x' : 'vol', 'sm')); b.classList.toggle('danger', E.t[t.uid].mute); } };
+  const timeline = audioTimeline({ total, edit: E, at, playing: () => playing, play, stop, seek, min: 0.2,
+    change(key) { if (key === 'start') seek(E.start); save(); } });
+  const { pb, btn, head } = timeline;
+  const sync = () => { gains(); timeline.redraw(); for (const t of c.tracks) { const b = P.get(t.uid).mb; b.replaceChildren(ic(E.t[t.uid].mute ? 'vol-x' : 'vol', 'sm')); b.classList.toggle('danger', E.t[t.uid].mute); } };
   const rows = c.tracks.map(({ uid, name: nm }) => {
-    const el = new Audio(); el.preload = 'auto'; const cv = h('canvas', { width: 600, height: 44 }), hd = h('i', {}), x = E.t[uid];
+    const el = new Audio(); el.preload = 'auto'; const x = E.t[uid];
     const mb = ib('vol', `Mute ${nm}`, () => { x.mute = !x.mute; sync(); save(); });
-    P.set(uid, { el, cv, hd, mb }); load(uid); api(`${base}/peaks/${uid}`).then((pk) => { P.get(uid).pk = pk; draw(uid); }).catch(() => {});
+    const p = { el, mb };
+    P.set(uid, p); load(uid);
+    const wave = timeline.track(() => p.pk, () => x.mute);
+    api(`${base}/peaks/${uid}`).then((pk) => { p.pk = pk; wave.draw(); }).catch(() => {});
     return h('div', { class: 'ctrk' },
       h('div', { class: 'row' }, h('b', { class: 'ell grow' }, nm), mb,
         h('button', { class: 'btn sm', title: `Hear only ${nm} (again: everyone)`, onclick: () => { const only = !x.mute && c.tracks.every((t) => t.uid === uid || E.t[t.uid].mute); for (const t of c.tracks) E.t[t.uid].mute = !only && t.uid !== uid; sync(); save(); } }, 'Solo'),
         h('button', { class: 'btn sm ' + (x.ns ? 'pri' : ''), 'aria-pressed': String(x.ns), title: 'Noise suppression', onclick: (e) => { x.ns = !x.ns; e.currentTarget.classList.toggle('pri', x.ns); e.currentTarget.setAttribute('aria-pressed', String(x.ns)); stop(); load(uid); save(); } }, ic('wave', 'sm'), 'Denoise'),
         h('input', { class: 'vol', type: 'range', min: 0, max: 3, step: 0.05, value: x.vol, 'aria-label': `${nm} volume`, oninput: (e) => { x.vol = +e.target.value; gains(); save(); } })),
-      h('div', { class: 'cwav', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * total); } }, cv, hd));
+      wave.el);
   });
-  const trim = () => { if (E.end - E.start < 0.2) E.end = Math.min(total, E.start + 0.2), E.start = Math.max(0, E.end - 0.2); a.value = E.start; z.value = E.end; sync(); head(); save(); };
-  const rng = (k, l) => h('input', { type: 'range', min: 0, max: total, step: 0.05, value: E[k], 'aria-label': l, oninput: (e) => { E[k] = +e.target.value; if (k === 'start') E.end = Math.max(E.end, Math.min(total, E.start + 0.2)); else E.start = Math.min(E.start, Math.max(0, E.end - 0.2)); trim(); if (k === 'start') seek(E.start); } });
-  const a = rng('start', 'Trim start'), z = rng('end', 'Trim end');
   const fmt = h('select', { 'aria-label': 'Format' }, [['mp3', 'MP3'], ['wav', 'WAV'], ['ogg', 'OGG'], ['flac', 'FLAC'], ['m4a', 'M4A']].map(([k, l]) => h('option', { value: k }, l)));
   const lang = h('select', { 'aria-label': 'Language' }, [['auto', 'Auto (Taglish)'], ['en', 'English'], ['tl', 'Tagalog']].map(([k, l]) => h('option', { value: k }, l)));
   const audible = () => c.tracks.some((t) => !E.t[t.uid].mute && E.t[t.uid].vol > 0) || (toast('Everyone is muted. Unmute at least one person.', true), false);
@@ -1423,7 +1511,7 @@ async function clipEditor(id, jump) {
           h('button', { class: 'btn sm', onclick: () => file('srt', L.map((l, i) => `${i + 1}\n${st(l.t)} --> ${st(l.t + l.d)}\n${l.name}: ${l.text}\n`).join('\n')) }, '.srt')) : null] : null); const bx = $('.ctxt', tr); if (bx) bx.scrollTop = y;
   }
   const root = h('div', { class: 'col' }, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('label', { class: 'switch' }, 'Keep', keep)),
-    h('div', { class: 'row' }, pb, clock), rows, h('label', { class: 'switch' }, h('span', {}, 'Skip silence', h('div', { class: 'small mut' }, 'Cuts quiet parts in playback, downloads and sounds.')), h('input', { type: 'checkbox', checked: E.skip, onchange: (e) => { E.skip = e.target.checked; save(); } })), h('label', { class: 'f' }, 'Trim start', a), h('label', { class: 'f' }, 'Trim end', z),
+    timeline.transport, rows, h('label', { class: 'switch' }, h('span', {}, 'Skip silence', h('div', { class: 'small mut' }, 'Cuts quiet parts in playback, downloads and sounds.')), h('input', { type: 'checkbox', checked: E.skip, onchange: (e) => { E.skip = e.target.checked; save(); } })), timeline.controls,
     h('div', { class: 'row cact' }, h('div', {}, fmt), h('button', { class: 'btn', onclick: () => audible() && flush().then(() => clipDownload(id, fmt.value)).catch(errT) }, ic('download', 'sm'), 'Download'),
       can('sound') ? h('button', { class: 'btn pri', onclick: () => audible() && clipSound({ ...c, name: name.value }, flush) }, ic('music', 'sm'), 'Add to soundboard') : null,
       can('chat') ? h('button', { class: 'btn', onclick: () => audible() && clipPostTo(c, flush) }, ic('send', 'sm'), 'Post to Discord') : null), tr);
