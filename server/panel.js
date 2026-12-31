@@ -75,7 +75,7 @@ async function play(bot, i, can, key, { spam } = {}) { // spam: desktop app, rap
     const r = q('SELECT name,file FROM sounds WHERE id=? AND bot_id=?').get(Number(id), bot.id); if (!r) throw new Error('That sound no longer exists.');
     name = r.name; file = path.join(DATA, 'sounds', r.file);
   }
-  s.playOver({ file, label: name || 'Sound', uid: i.user.id }, spam); bot.log(`${i.user.username} (Discord panel) played ${name}`);
+  s.playOver({ file, soundKey: disc ? 'ds:' + id : id, label: name || 'Sound', uid: i.user.id }, spam); bot.log(`${i.user.username} (Discord panel) played ${name}`);
 }
 
 const NO = 'You do not have access to the soundboard. Ask a server manager.';

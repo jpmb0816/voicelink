@@ -156,9 +156,16 @@ class Session {
     if (item.text && item.engine === 'remote') tts.remote.validate(item.text, item.voice);
     else if (item.text && item.engine === 'qwen') tts.qwen.validate(item.text, item.voice);
     else if (item.text && item.engine && item.engine !== 'edge') throw new Error('Unknown speech engine.');
-    if (this.queue.length >= 20) throw new Error('Queue is full (20).');
+    if (item.sequential && this.queue.length >= 20) throw new Error('Queue is full (20).');
     item.id = Math.random().toString(36).slice(2, 9);
     if (item.yt) return item.add ? this.addMusic(item) : this.playMusic(item); // music plays in the background
+    if (item.sequential) {
+      delete item.sequential;
+      this.queue.push(item);
+      if (this.ttsBusy) this.emitQueue();
+      else this.drain();
+      return;
+    }
     const { multi, keep, over } = item, it = this.playing, c = this.curClip; delete item.multi; delete item.keep; delete item.over;
     this.layers = this.layers || []; // sounds playing under the newest one: [{ item, clip }]
     if ((over || (multi && !it?.text)) && it && c) { // play together
@@ -167,8 +174,8 @@ class Session {
       if (it) { it.cancel = true; tts.jobs.stop(it); }
       if (keep) { if (c) this.mixer.stopClip(c); } else { for (const l of this.layers) l.item.cancel = true; this.layers = []; this.mixer.stopClips(true); }
     }
-    this.playing = null; this.curClip = null; this.ttsBusy = false; this.queue.length = 0;
-    this.queue.push(item); this.emitQueue(); this.drain();
+    this.playing = null; this.curClip = null; this.ttsBusy = false; if (!over && !keep) this.queue.length = 0;
+    this.queue.unshift(item); this.drain();
   }
   playOver(item, spam) { // Discord panel: never cuts off anything that is playing
     const own = spam && (this.layers || []).find((l) => l.item.uid === item.uid); // desktop app spam: at the limit, the person's oldest sound makes room
@@ -203,7 +210,7 @@ class Session {
       return;
     }
     const again = this.fxLoop && !item.cancel && !item.text && !item.uid && !this.queue.length && this.channelId; this.curClip = null;
-    const next = !again && !this.queue.length && (this.layers = (this.layers || []).filter((l) => this.mixer.clips.includes(l.clip))).pop();
+    const next = !again && (this.layers = (this.layers || []).filter((l) => this.mixer.clips.includes(l.clip))).pop();
     if (next) { this.playing = next.item; this.curClip = next.clip; return this.emitQueue(); } // a sound still playing takes the player
     this.playing = null; this.ttsBusy = false; if (again) { const { id, cancel, ...c } = item; this.queue.push(c); } this.emitQueue(); this.drain();
   }
@@ -241,8 +248,13 @@ class Session {
     else if (m.do === 'loop') this.fxLoop = !this.fxLoop;
     this.emitQueue();
   }
-  fxState() { const c = this.curClip, it = this.playing; if (!it) return { loop: !!this.fxLoop };
-    return { generating: ['qwen', 'remote'].includes(it.engine) && !c, list: it.text ? [] : [...(this.layers || []).map((l) => l.item), it].map((x) => ({ id: x.id, label: x.label })), label: it.label, kind: it.text ? 'tts' : 'sound', paused: !!c?.paused, pos: (c?.played || 0) * 0.02, dur: c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 0, loop: !!this.fxLoop }; }
+  fxState() {
+    const c = this.curClip, it = this.playing;
+    const pending = this.queue.filter(x => x.soundKey).map(({ id, soundKey }) => ({ id, soundKey }));
+    if (!it || it.cancel) return { loop: !!this.fxLoop, pending };
+    return { generating: ['qwen', 'remote'].includes(it.engine) && !c, pending,
+      list: [...(this.layers || []).map(l => l.item), it].filter(x => !x.text && !x.cancel)
+        .map(x => ({ id: x.id, label: x.label, soundKey: x.soundKey, paused: x === it && !!c?.paused })), label: it.label, kind: it.text ? 'tts' : 'sound', paused: !!c?.paused, pos: (c?.played || 0) * 0.02, dur: c?.done ? ((c.played || 0) + c.frames.length) * 0.02 : 0, loop: !!this.fxLoop }; }
   async addYTPlaylist(list, add) {
     const pl = await require('./music').playlist(list), items = pl.items; if (!items.length) throw new Error('That playlist is empty or private.'); this.musicQ = this.musicQ || [];
     const n = add && this.music ? Math.min(items.length, Math.max(0, this.lim('queue') - this.musicQ.length)) : Math.min(items.length, this.lim('queue') + 1);

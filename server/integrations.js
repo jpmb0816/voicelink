@@ -109,8 +109,8 @@ function v1(hub) {
     const meta = { source: 'api', actor: req.key.name, ip: req.ip, action: 'api.' + a };
     switch (a) {
       case 'tts': { need('tts'); inCh(); const text = str(req.body.text, 500); if (!text) throw new Error('"text" is required.'); s.enqueue({ text, engine: str(req.body.engine, 16) || 'edge', lang: str(req.body.lang, 10) || 'auto', voice: str(req.body.voice, 64), rate: req.body.rate, label: text.slice(0, 60) }); b.log(`${by} queued TTS`, meta); break; }
-      case 'sound': { need('sound'); inCh(); const row = req.body.id ? q('SELECT name,file FROM sounds WHERE id=? AND bot_id=?').get(Number(req.body.id), b.id) : q('SELECT name,file FROM sounds WHERE bot_id=? AND name=? COLLATE NOCASE').get(b.id, str(req.body.name, 32));
-        if (!row) throw new Error('Sound not found.'); s.enqueue({ file: path.join(DATA, 'sounds', row.file), label: row.name }); b.log(`${by} played ${row.name}`, meta); break; }
+      case 'sound': { need('sound'); inCh(); const row = req.body.id ? q('SELECT id,name,file FROM sounds WHERE id=? AND bot_id=?').get(Number(req.body.id), b.id) : q('SELECT id,name,file FROM sounds WHERE bot_id=? AND name=? COLLATE NOCASE').get(b.id, str(req.body.name, 32));
+        if (!row) throw new Error('Sound not found.'); s.enqueue({ file: path.join(DATA, 'sounds', row.file), soundKey: String(row.id), label: row.name }); b.log(`${by} played ${row.name}`, meta); break; }
       case 'join': need('move'); await s.join(str(req.body.channel, 25), by); break;
       case 'leave': need('move'); if (s.channelId) s.leave(by); break;
       case 'mute': need('self'); inCh(); s.setSelf({ mute: req.body.on !== false }, by); break;

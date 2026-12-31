@@ -91,10 +91,10 @@ class Mixer {
       input.on('error', () => p.kill()); p.stdin.on('error', () => {}); input.pipe(p.stdin);
     });
   }
-  stopClips(keepMusic) { for (const c of this.clips) if (!(keepMusic && c.music)) { c.killed = true; c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter((c) => !c.done); }
+  stopClips(keepMusic) { for (const c of this.clips) if (!(keepMusic && c.music)) { c.killed = true; c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter(c => keepMusic && c.music); }
   stopClip(c) { c.killed = true; c.proc?.kill(); c.frames.length = 0; c.done = true; this.clips = this.clips.filter((x) => x !== c); }
   musicClip() { return this.clips.find((c) => c.music); }
-  stopMusic() { for (const c of this.clips) if (c.music) { c.killed = true; c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter((c) => !c.done); }
+  stopMusic() { for (const c of this.clips) if (c.music) { c.killed = true; c.proc?.kill(); c.frames.length = 0; c.done = true; } this.clips = this.clips.filter(c => !c.music); }
   destroy() { this.stopClips(); this.endStream(); this.enc.delete?.(); }
 }
 module.exports = { Mixer, FRAME, FFMPEG };

@@ -20,6 +20,11 @@ async function check(browser) {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), qwen: ['aiden', 'ryan', 'noesis-fil'], remote: ['aiden', 'ryan', 'noesis-fil'], qwenLimit: 100, noesisLimit: 50 } });
   });
+  await page.addInitScript(() => {
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) { super(...args); window.panelSocket = this; }
+    };
+  });
   await page.goto(process.env.VL_URL);
   await page.waitForSelector('[name=username]');
   await shot('login');
@@ -51,6 +56,11 @@ async function check(browser) {
   await page.keyboard.press('Home');
   assert.equal(await page.locator('#stabs :focus').getAttribute('data-key'), 'chat');
   await page.click('#stabs [data-key=sounds]');
+  assert.equal(await page.locator('#side .player').count(), 0);
+  await page.getByLabel('New board').click();
+  await page.getByPlaceholder('Name', { exact: true }).fill('Effects');
+  await page.getByRole('dialog').getByText('Save', { exact: true }).click();
+  await page.locator('.bchip.on').filter({ hasText: 'Effects' }).waitFor();
   const tone = require('node:child_process').execFileSync(process.env.FFMPEG || 'ffmpeg',
     ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=2', '-f', 'wav', 'pipe:1']);
   await page.locator('#side input[type=file]').setInputFiles({ name: 'TrimTest.wav', mimeType: 'audio/wav', buffer: tone });
@@ -85,6 +95,31 @@ async function check(browser) {
   await dialog.getByText('Pause', { exact: true }).click();
   assert(await position() > 51);
   await dialog.getByRole('button', { name: 'Add sound' }).click();
+  const play = page.getByLabel('Play TrimTest in Discord');
+  // An older server can acknowledge a successful sound request with no data.
+  await page.evaluate(() => {
+    const socket = window.panelSocket, receive = socket.onmessage;
+    socket.onmessage = event => {
+      const msg = typeof event.data === 'string' && JSON.parse(event.data);
+      if (msg.t !== 'res' || !msg.ok || !msg.data?.id) return receive(event);
+      socket.onmessage = receive;
+      delete msg.data;
+      receive(new MessageEvent('message', { data: JSON.stringify(msg) }));
+      window.legacySoundAck = true;
+    };
+  });
+  await play.evaluate(button => { button.click(); button.click(); button.click(); });
+  await page.locator('.dscard.playing .soundPending').getByText('+2', { exact: true }).waitFor();
+  assert.equal(await page.locator('.bchip.on .pendingCount').textContent(), '2');
+  assert.equal(await page.locator('[data-pending=fav]').textContent(), '');
+  assert(await page.evaluate(() => window.legacySoundAck));
+  assert.deepEqual(await page.locator('#toasts .err').allTextContents(), []);
+  await shot('pending');
+  await page.locator('.pendingCount[role=status][aria-label="1 pending"]').waitFor();
+  await page.getByRole('button', { name: 'Stop all', exact: true }).click();
+  await page.locator('.dscard.playing').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('.bchip.on .pendingCount').textContent(), '');
+  await page.locator('.boardTools').click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await page.getByLabel('Edit TrimTest').click();
   await dialog.getByText('Trim audio').click();
@@ -113,6 +148,72 @@ async function check(browser) {
   assert(Math.abs(edited - 0.4) < 0.005, 'edited duration ' + edited);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.locator('.boardTools').click();
+  // Check the source switch at the bottom of both lists on a short landscape screen.
+  await page.setViewportSize({ width: 953, height: 431 });
+  const side = page.locator('#side');
+  const soundTabs = side.getByRole('tablist', { name: 'Sound type' });
+  const tile = side.locator('.dscard').first();
+  assert((await tile.boundingBox()).y + (await tile.boundingBox()).height <= (await page.locator('#dock').boundingBox()).y);
+  await page.waitForFunction(() => document.querySelector('.rail').getBoundingClientRect().right <= 0);
+  const tools = side.getByRole('button', { name: 'Tools', exact: true });
+  const filter = side.getByLabel('Filter sounds');
+  assert(await filter.isHidden());
+  await tools.click();
+  assert(await filter.isVisible());
+  await tools.click();
+  await shot('landscape-sounds');
+  await side.getByLabel('Expand soundboard').click();
+  assert(await page.locator('#mtabs').isHidden());
+  assert(await page.locator('#dock').isHidden());
+  for (const name of ['Discord sounds', 'My soundboards']) {
+    const positions = await side.evaluate(el => {
+      const grid = el.querySelector('.dsgrid');
+      const tabs = el.querySelector('[aria-label="Sound type"]');
+      const before = tabs.getBoundingClientRect().top;
+      if (grid.children.length === 1) {
+        for (let i = 0; i < 90; i++) grid.append(grid.firstElementChild.cloneNode(true));
+      }
+      el.scrollTop = el.scrollHeight;
+      return { before, after: tabs.getBoundingClientRect().top, scroll: el.scrollTop };
+    });
+    assert(positions.scroll > 0);
+    assert.equal(positions.after, positions.before);
+    await shot('landscape-switch-' + name.split(' ')[0]);
+    const target = soundTabs.getByRole('tab', { name });
+    if (name === 'Discord sounds') {
+      const sounds = Array.from({ length: 90 }, (_, i) => ({ name: 'Effect ' + i, id: String(10000 + i), locked: i >= 8 }));
+      await page.route('**/dsounds?*', route => route.fulfill({ json: { guild: sounds, defaults: [], slots: 8 } }));
+    }
+    const stopX = (await side.getByRole('button', { name: 'Stop all', exact: true }).boundingBox()).x;
+    await target.click();
+    assert.equal((await side.getByRole('button', { name: 'Stop all', exact: true }).boundingBox()).x, stopX);
+    assert.equal(await side.getByText('Soundboard', { exact: true }).count(), 0);
+    assert.equal(await side.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
+    assert.equal(await target.getAttribute('aria-selected'), 'true');
+    assert.equal(await side.evaluate(el => el.scrollTop), 0);
+    if (name === 'Discord sounds') {
+      await side.getByLabel('Play Effect 89 in Discord').waitFor();
+      await page.unroute('**/dsounds?*');
+      await tools.click();
+      await side.locator('summary').click();
+      await side.getByText(/8 available · 82 locked · 8 slots/).waitFor();
+      await side.locator('summary').click();
+      await tools.click();
+    }
+  }
+  await side.getByLabel('Exit expanded view').click();
+  assert(await page.locator('#mtabs').isVisible());
+  assert(await page.locator('#dock').isVisible());
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await page.locator('#body').evaluate(el => el.style.setProperty('--sdw', '720px'));
+  await shot('wide-custom');
+  await soundTabs.getByRole('tab', { name: 'Discord sounds' }).click();
+  await side.locator('.dsnote').waitFor();
+  await shot('wide-discord');
+  await soundTabs.getByRole('tab', { name: 'My soundboards' }).click();
+  await page.locator('#body').evaluate(el => el.style.removeProperty('--sdw'));
+  await page.setViewportSize({ width: 1366, height: 800 });
   // The clip editor uses the same timeline with multiple synchronized speaker tracks.
   const clip = { id: 42, name: 'Timeline test', len: 2000, tracks: [{ uid: '1', name: 'A' }, { uid: '2', name: 'B' }],
     edit: { start: 0, end: 2, t: { 1: { vol: 1 }, 2: { vol: 1 } } } };
@@ -151,6 +252,7 @@ async function check(browser) {
         await draft.fill('account phrase');
         await page.click('[aria-label="Save phrase"]');
         await draft.fill('unsaved text');
+        await page.locator('#side summary').click();
         const engine = page.getByLabel('Speech engine');
         assert.equal(await engine.inputValue(), 'edge');
         await engine.selectOption('qwen');
@@ -228,6 +330,20 @@ async function check(browser) {
         await draft.fill('');
       }
       await shot(width + '-' + key);
+      if (key === 'sounds') {
+        assert(await page.locator('.toolHeading').evaluate(el => el.querySelector('.pri').offsetTop === el.querySelector('.danger').offsetTop), 'sound controls wrap');
+        await page.getByRole('tab', { name: 'Discord sounds' }).click();
+        assert(await page.getByRole('button', { name: 'Stop all', exact: true }).isVisible());
+        await page.getByRole('tab', { name: 'My soundboards' }).click();
+      }
+      if (key === 'music') {
+        // Exercise the active player without streaming any external media.
+        await page.evaluate(() => window.panelSocket.dispatchEvent(new MessageEvent('message', {
+          data: JSON.stringify({ t: 'queue', music: { label: 'VoiceLink demo track', dur: 195, pos: 42, vol: 0.8, repeat: 'one', queue: ['Another track'] } })
+        })));
+        await page.getByRole('button', { name: 'Back 10 seconds' }).waitFor();
+        await shot(width + '-playing');
+      }
       const issues = await page.evaluate(() => {
         const bad = [...document.querySelectorAll('html,#side,#room,#dock,#stabs button')].filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1);
         return bad.map(el => (el.id || el.tagName) + ' overflow ' + (el.scrollWidth - el.clientWidth));

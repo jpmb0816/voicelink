@@ -84,7 +84,7 @@ function onWs(m) {
     case 'log': S.logs.push(m.e); if (S.logs.length > 200) S.logs.shift(); if (S.tab === 'log') { if (S.role === 'owner') { clearTimeout(S.audT); S.audT = setTimeout(() => !S.aud.q && !S.aud.source && loadAudit(), 600); } else renderSide(); } break;
     case 'duck': DUCK.g = m.g; DUCK.why = m.why; break;
     case 'speaking': { if (!S.room) break; const sp = new Set(S.room.speaking); m.on ? sp.add(m.id) : sp.delete(m.id); S.room.speaking = [...sp]; paintSpeaking(); break; }
-    case 'queue': S.queue = { playing: m.playing, items: m.items, history: m.history || [], music: m.music, vols: m.vols, fx: m.fx }; if (['tts', 'sounds', 'music'].includes(S.tab)) renderQueue(); break;
+    case 'queue': S.queue = { playing: m.playing, items: m.items, history: m.history || [], music: m.music, vols: m.vols, fx: m.fx }; syncMonitors(); if (['tts', 'sounds', 'music'].includes(S.tab)) renderQueue(); break;
     case 'sounds': loadSounds(); break;
     case 'clips': clearTimeout(S.clipT); S.clipT = setTimeout(() => { if (S.tab === 'clips' || CLIP_ED) loadClips(); }, 150); break;
     case 'clipErr': toast(m.error, true); break;
@@ -225,7 +225,7 @@ document.addEventListener('keydown', (e) => {
   if (e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.defaultPrevented || (typing(e) && !/^(checkbox|range)$/.test(e.target.type)) || !LS.get('hkon', true) || $('.modal') || (A.mode === 'ptt' && e.code === A.pttKey)) return;
   const x = HK_OK.test(e.code) && S.sounds?.find((s) => s.id === hkMap()[e.code]); if (!x || !can('sound')) return;
   e.preventDefault(); if (!S.room?.channelId) return toast('Join a voice channel first', true);
-  monitor(sndUrl(x), x.name); act('sound', { id: x.id, multi: LS.get('multi', true) }).catch(errT);
+  playCustom(x);
 });
 function hkField(x) { // returns the button; .commit() stores the choice
   let code = hkOf(x.id) || null; const txt = () => (code ? hkName(code) : 'None');
@@ -394,7 +394,7 @@ async function view(botId, guildId, quiet) {
     S.guildId = r.room?.guild.id || null; LS.set('last', { bot: botId, guild: S.guildId });
     if (S.listening) req('listen', { on: true }).catch(() => {});
     S.aud = { rows: [], source: '', q: '', more: false };
-    S.chatFor = undefined; if (!quiet) { SSEL = null; ASEL = null; } if (!quiet || b0 !== S.guildId) { DS = null; TOP = null; REC = null; TCH = null; MEM = null; } else if (S.tab === 'sounds') refreshDS(); S.chatCh = null; S.chatKey = null; S.queue = { playing: r.room?.playing, items: r.room?.queue || [], history: r.room?.history || [], music: r.room?.music, vols: r.room?.vols, fx: r.room?.fx };
+    S.chatFor = undefined; if (!quiet) { SSEL = null; ASEL = null; } if (!quiet || b0 !== S.guildId) { monitorStop(); nativeSounds.clear(); DS = null; TOP = null; REC = null; TCH = null; MEM = null; } else if (S.tab === 'sounds') refreshDS(); S.chatCh = null; S.chatKey = null; S.queue = { playing: r.room?.playing, items: r.room?.queue || [], history: r.room?.history || [], music: r.room?.music, vols: r.room?.vols, fx: r.room?.fx };
     if (!quiet || S.tab === 'sounds') loadSounds();
     if (S.tab === 'access') loadPerms();
     S.clips = { on: false, rec: null, list: [] }; if (S.tab === 'clips') loadClips();
@@ -408,7 +408,7 @@ function onRoom(force) {
   const cid = S.room?.channelId || null;
   if (cid !== S.chatFor) {
     S.chatFor = cid; if (!S.chatCh) { S.chat = []; S.chatKey = null; if (S.tab === 'chat') openChat(); }
-    if (force || S.tab === 'chat') renderSide();
+    if (force || ['chat', 'sounds', 'tts'].includes(S.tab)) renderSide();
   } else if (force) renderSide();
   if (audio.stream && (!cid || lockedByOther())) { audio.micStop(); renderDock(); if (cid) toast(`${S.room.lock.username} took control. Mic turned off.`, true); }
 }
@@ -493,6 +493,7 @@ function renderTabs() {
   }
 }
 function setTab(key) {
+  if (key !== 'sounds') SUB.expandedBoard = false;
   if (key === 'room' || key === 'channels') {
     S.mv = key;
   } else {
@@ -622,7 +623,11 @@ function renderSide0() {
   const kids = [].concat(f ? f() : []);
   for (const k of kids.flat(9)) k?.querySelectorAll?.('.dsgrid > .dscard').forEach((c) => { const x = c.outerHTML, o = keep.get(x); if (o) { keep.delete(x); c.replaceWith(o); } else c._h = x; });
   if (S.tab !== 'tts') previewPlayer.pause();
-  el.replaceChildren(...kids);
+  // Background sound updates should leave the pinned controls and their focus intact.
+  const board = S.tab === 'sounds' && $('.boardBody', el);
+  if (board && el.firstElementChild.outerHTML === kids[0].outerHTML) {
+    board.replaceWith(kids.find(node => node.classList.contains('boardBody')));
+  } else el.replaceChildren(...kids);
   if (['tts', 'sounds', 'music'].includes(S.tab)) { renderQueue(); const c = $('.bchips'); if (c) c.scrollLeft = CHX; } // same frame, so nothing collapses
   el.scrollTop = y;
   el.setAttribute('aria-label', TABS.find(([key]) => key === S.tab)[2]);
@@ -864,6 +869,14 @@ function edgeVoiceLabel(voice) {
   if (voice.endsWith('MultilingualNeural')) return name + ' · Try Taglish';
   return name + ' · ' + voice.slice(0, 5);
 }
+function toolHeading(title, ...actions) {
+  return h('div', { class: 'row toolHeading' }, h('h2', { class: 'grow' }, title), ...actions);
+}
+function toolOptions(key, label, hint, ...controls) {
+  return h('details', { class: 'toolOptions', open: SUB[key], ontoggle: e => { SUB[key] = e.currentTarget.open; } },
+    h('summary', {}, ic(key === 'voiceOptions' ? 'wave' : 'tune', 'sm'), h('span', {}, label), h('span', { class: 'grow ell small mut' }, hint)),
+    h('div', { class: 'col' }, controls));
+}
 function ttsPanel() {
   const remote = TTSS.engine === 'remote';
   const qwen = remote || TTSS.engine === 'qwen';
@@ -883,7 +896,7 @@ function ttsPanel() {
   const vs = qwen ? h('select', { 'aria-label': 'Voice', onchange: (e) => { TTSS.localVoice = e.target.value; save(); renderSide(); } },
     fil && !hasFilipino ? h('option', { selected: true, disabled: true }, 'NOESIS · Unavailable') : null,
     presets.map((v) => h('option', { value: v, selected: v === TTSS.localVoice }, v === 'noesis-fil' ? 'NOESIS · Tagalog / Taglish (beta)' : v.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase()) + ' · English only')))
-    : h('select', { 'aria-label': 'Voice', disabled: TTSS.lang === 'auto', onchange: (e) => { TTSS.voice = e.target.value; save(); } }, h('option', { value: '' }, TTSS.lang === 'auto' ? 'Auto voice' : list.length ? 'Default · ' + edgeVoiceLabel(list[0]) : 'Default voice'), list.map((v) => h('option', { value: v, selected: v === TTSS.voice }, edgeVoiceLabel(v))));
+    : h('select', { 'aria-label': 'Voice', disabled: TTSS.lang === 'auto', onchange: (e) => { TTSS.voice = e.target.value; save(); renderSide(); } }, h('option', { value: '' }, TTSS.lang === 'auto' ? 'Auto voice' : list.length ? 'Default · ' + edgeVoiceLabel(list[0]) : 'Default voice'), list.map((v) => h('option', { value: v, selected: v === TTSS.voice }, edgeVoiceLabel(v))));
   const rl = h('span', { class: 'small mut' }, `${TTSS.rate > 0 ? '+' : ''}${TTSS.rate}%`);
   const ctl = can('tts');
   const speak = (text = ta.value) => { text = text.trim(); if (!text) return toast('Type something first', true); speechAct('tts', { text, ...speechOptions() }).then(() => toast('Queued')).catch(errT); };
@@ -903,72 +916,36 @@ function ttsPanel() {
     };
     draw(); modal('Saved phrases', wrap); updateSpeech();
   };
-  return [h('div', { id: 'mvol', class: 'vols' }),
-    h('label', { class: 'f' }, 'Speech engine', h('select', { onchange: (e) => { TTSS.engine = e.target.value; save(); renderSide(); } },
-      h('option', { value: 'edge', selected: !qwen }, 'Microsoft Edge'),
-      h('option', { value: 'qwen', selected: TTSS.engine === 'qwen', disabled: !VOICES?.qwen?.length }, VOICES?.qwen?.length ? 'Qwen3-TTS · Local' : 'Qwen3-TTS · Local unavailable'),
-      h('option', { value: 'remote', selected: remote, disabled: !VOICES?.remote?.length }, VOICES?.remote?.length ? 'Qwen3-TTS · Remote PC' : 'Remote PC · Pair in Admin'))),
-    remote ? h('div', { class: 'small mut' }, presets.length ? 'Your text goes to the paired PC. Keep its Qwen server open.' : 'Pair the PC in Admin → Remote Qwen or choose another engine.') :
-    qwen ? h('div', { class: 'small mut' }, VOICES?.qwen?.length ? 'New phrases can take 30 seconds or more. Preview once for faster playback.' : 'Local speech is unavailable. Check VL_QWEN_DIR or select Edge.') :
-    h('div', { class: 'seg', role: 'group', 'aria-label': 'Language' }, [['auto', 'Auto'], ['en', 'English'], ['tl', 'Tagalog'], ['taglish', 'Taglish']].map(([k, l]) => h('button', { class: TTSS.lang === k ? 'on' : '', 'aria-pressed': String(TTSS.lang === k), onclick: () => { TTSS.lang = k; TTSS.voice = ''; save(); renderSide(); } }, l))),
-    ta, h('div', { class: 'row' }, cnt, h('span', { class: 'grow' }), h('span', { class: 'small mut' }, 'Ctrl+Enter to speak')),
-    h('label', { class: 'f' }, 'Voice', vs),
-    qwen ? h('div', { class: 'small mut' }, hasFilipino
-      ? fil ? 'Experimental Filipino voice. Keep clips under 6 seconds. Taglish pronunciation varies.' : 'For Tagalog or Taglish, choose NOESIS in the voice list.'
-      : fil ? 'NOESIS is unavailable. Choose another voice.' : 'For Tagalog or Taglish, switch to Microsoft Edge and choose Blessica or Angelo.') :
-      TTSS.lang !== 'en' ? h('div', { class: 'small mut' }, 'Try Blessica or Angelo for Tagalog and Taglish. Preview mixed phrases to check pronunciation.') : null,
-    qwen ? null : h('label', { class: 'f' }, h('span', { class: 'row' }, 'Speed', h('span', { class: 'grow' }), rl), h('input', { type: 'range', min: -50, max: 50, step: 5, value: TTSS.rate, oninput: (e) => { TTSS.rate = +e.target.value; rl.textContent = `${TTSS.rate > 0 ? '+' : ''}${TTSS.rate}%`; save(); } })),
-    speechStatus(), previewPlayer,
-    h('div', { class: 'row' }, h('button', { class: 'btn speechAction', onclick: preview }, ic('play', 'sm'), 'Preview'),
-      h('button', { class: 'btn speechAction', title: 'Save phrase', 'aria-label': 'Save phrase', onclick: () => { const t = ta.value.trim(); if (t && !PH.includes(t)) { PH.unshift(t); LS.set(phrasesKey, PH.slice(0, 20)); renderSide(); } } }, ic('plus', 'sm'), 'Save'),
-      can('sound') ? h('button', { class: 'btn speechAction', title: 'Save this text as a soundboard sound', onclick: () => saveTTS(ta.value) }, ic('music', 'sm'), 'Add to soundboard') : null,
-      h('span', { class: 'grow' })),
-    h('button', { class: 'btn pri speechAction', disabled: !ctl || !S.room?.channelId, title: !S.room?.channelId ? 'Join a voice channel first' : null, onclick: () => speak() }, ic('wave', 'sm'), 'Speak in room'),
-    PH.length ? h('button', { class: 'btn', onclick: phrases }, ic('list', 'sm'), `Saved phrases (${PH.length})`) : null,
+  const engineName = remote ? 'Remote Qwen' : qwen ? 'Local Qwen' : 'Edge';
+  return [
+    toolHeading('Text to speech', PH.length ? h('button', { class: 'btn sm', onclick: phrases }, ic('list', 'sm'), `Saved phrases (${PH.length})`) : null),
+    h('div', { class: 'col speechComposer' }, ta,
+      h('div', { class: 'row small mut' }, cnt, h('span', { class: 'grow' }), S.room?.channelId ? 'Ctrl+Enter to speak' : 'Join a voice channel to speak'),
+      h('div', { class: 'row' }, h('button', { class: 'btn speechAction', title: 'Only you hear the preview', onclick: preview }, ic('play', 'sm'), 'Preview'),
+        h('button', { class: 'btn pri grow speechAction', disabled: !ctl || !S.room?.channelId, title: !S.room?.channelId ? 'Join a voice channel first' : null, onclick: () => speak() }, ic('wave', 'sm'), 'Speak in room')),
+      speechStatus(), previewPlayer,
+      h('div', { class: 'row saveActions' },
+        h('button', { class: 'btn sm ghost speechAction', title: 'Save phrase', 'aria-label': 'Save phrase', onclick: () => { const t = ta.value.trim(); if (t && !PH.includes(t)) { PH.unshift(t); LS.set(phrasesKey, PH.slice(0, 20)); renderSide(); } } }, ic('plus', 'sm'), 'Save phrase'),
+        can('sound') ? h('button', { class: 'btn sm ghost speechAction', title: 'Save this text as a soundboard sound', onclick: () => saveTTS(ta.value) }, ic('music', 'sm'), 'Add to soundboard') : null)),
+    toolOptions('voiceOptions', 'Voice settings', engineName + ' · ' + vs.selectedOptions[0]?.textContent,
+      h('label', { class: 'f' }, 'Speech engine', h('select', { onchange: (e) => { TTSS.engine = e.target.value; save(); renderSide(); } },
+        h('option', { value: 'edge', selected: !qwen }, 'Microsoft Edge'),
+        h('option', { value: 'qwen', selected: TTSS.engine === 'qwen', disabled: !VOICES?.qwen?.length }, VOICES?.qwen?.length ? 'Qwen3-TTS · Local' : 'Qwen3-TTS · Local unavailable'),
+        h('option', { value: 'remote', selected: remote, disabled: !VOICES?.remote?.length }, VOICES?.remote?.length ? 'Qwen3-TTS · Remote PC' : 'Remote PC · Pair in Admin'))),
+      remote ? h('div', { class: 'small mut' }, presets.length ? 'Your text goes to the paired PC. Keep its Qwen server open.' : 'Pair the PC in Admin → Remote Qwen or choose another engine.') :
+      qwen ? h('div', { class: 'small mut' }, VOICES?.qwen?.length ? 'New phrases can take 30 seconds or more. Preview once for faster playback.' : 'Local speech is unavailable. Check VL_QWEN_DIR or select Edge.') :
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Language' }, [['auto', 'Auto'], ['en', 'English'], ['tl', 'Tagalog'], ['taglish', 'Taglish']].map(([k, l]) => h('button', { class: TTSS.lang === k ? 'on' : '', 'aria-pressed': String(TTSS.lang === k), onclick: () => { TTSS.lang = k; TTSS.voice = ''; save(); renderSide(); } }, l))),
+      h('label', { class: 'f' }, 'Voice', vs),
+      qwen ? h('div', { class: 'small mut' }, hasFilipino
+        ? fil ? 'Experimental Filipino voice. Keep clips under 6 seconds. Taglish pronunciation varies.' : 'For Tagalog or Taglish, choose NOESIS in the voice list.'
+        : fil ? 'NOESIS is unavailable. Choose another voice.' : 'For Tagalog or Taglish, switch to Microsoft Edge and choose Blessica or Angelo.') :
+        TTSS.lang !== 'en' ? h('div', { class: 'small mut' }, 'Try Blessica or Angelo for Tagalog and Taglish. Preview mixed phrases to check pronunciation.') : null,
+      qwen ? null : h('label', { class: 'f' }, h('span', { class: 'row' }, 'Speed', h('span', { class: 'grow' }), rl), h('input', { type: 'range', min: -50, max: 50, step: 5, value: TTSS.rate, oninput: (e) => { TTSS.rate = +e.target.value; rl.textContent = `${TTSS.rate > 0 ? '+' : ''}${TTSS.rate}%`; save(); } })),
+      h('div', { id: 'mvol', class: 'col' })),
     h('div', { id: 'queue' }),
-  ].filter(Boolean).concat(setTimeout(renderQueue) && []);
+  ];
 }
 let MT = null;
-const mmss = (d) => `${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, '0')}`;
-const setIc = (svg, n) => svg.querySelector('use').setAttribute('href', '#i-' + n);
-// Compact player for the current TTS / soundboard clip. Built once per kind and updated in place, so its size never changes
-// and the soundboard under it never moves when sounds start, stop or stack up.
-const FXP = {};
-function fxPlayer(F, t) { const k = t === 'tts' ? 'tts' : 'sfx'; const P = (FXP[k] ||= fxMake(k)); P.upd(F || {}); return P.el; }
-function fxMake(k) {
-  const tts = k === 'tts', fc = (d, x = {}) => act('fx', { do: d, ...x }).catch(errT);
-  let F = {}, t0 = 0, drag = false;
-  const vl = h('span', { class: 'small mut tnum' }), vol = h('input', { type: 'range', min: 0, max: 150, 'aria-label': tts ? 'TTS volume' : 'Soundboard volume', oninput: (e) => { vl.textContent = e.target.value + '%'; }, onchange: (e) => act('vol', { k, v: e.target.value / 100 }).catch(errT) });
-  const loop = tts ? h('span', { class: 'sp' }) : h('button', { class: 'btn icon sm ghost', 'aria-label': 'Repeat sound', onclick: () => fc('loop') }, ic('repeat', 'sm'));
-  const cur = h('span', { class: 'small mut tnum' }, '0:00'), tot = h('span', { class: 'small mut tnum' }), state = h('div', { class: 'small mut' }), title = h('b', { class: 'ell', style: 'display:block' });
-  const bar = h('input', { type: 'range', min: 0, step: 0.1, value: 0, class: 'grow seek', 'aria-label': 'Seek', oninput: () => { drag = true; cur.textContent = mmss(bar.value); }, onchange: () => { drag = false; fc('seek', { v: +bar.value }); } });
-  const restart = ib('skip', 'Play again from start', () => fc('restart'), 'flip'), back = h('button', { class: 'btn icon sm ghost', title: 'Back 5 seconds', 'aria-label': 'Back 5 seconds', onclick: () => fc('jump', { v: -5 }) }, '−5');
-  const pause = h('button', { class: 'btn icon pri', onclick: () => fc('pause') }, ic('play')), fwd = h('button', { class: 'btn icon sm ghost', title: 'Forward 5 seconds', 'aria-label': 'Forward 5 seconds', onclick: () => fc('jump', { v: 5 }) }, '+5');
-  const stop = ib('stop', 'Stop', () => { monitorStop(); act('stop').catch(errT); }, 'danger');
-  const many = h('button', { class: 'btn sm ghost', title: 'Sounds playing', onclick: (e) => pop(e.currentTarget, (F.list || []).map((x) => ({ icon: 'stop', label: `Stop ${x.label}`, fn: () => { monitorStop(x.label); act('stopone', { id: x.id }).catch(errT); } }))) }, ic('list', 'sm'), h('span', {}));
-  if (tts) restart.classList.add('speechAction');
-  const el = h('div', { class: 'player fx' },
-    h('div', { class: 'row' }, h('div', { class: 'thumb big art' }, ic(tts ? 'wave' : 'music')), h('div', { class: 'grow' }, state, title)),
-    h('div', { class: 'row' }, cur, bar, tot),
-    h('div', { class: 'row ctrls' }, h('span', { class: 'sp' }), restart, back, pause, fwd, stop, loop),
-    h('div', { class: 'row' }, tts ? null : many, h('span', { class: 'grow' }), ic('vol', 'sm'), h('div', { style: 'width:130px' }, vol), vl));
-  const tick = () => { if (drag || !F.label || F.generating) return; const d = F.dur || 0, p = Math.min(F.pos + (F.paused ? 0 : (Date.now() - t0) / 1000), d || 1e9); bar.value = p; cur.textContent = mmss(p); };
-  setInterval(() => el.isConnected && tick(), 250);
-  const upd = (nf) => {
-    F = nf; t0 = Date.now(); const has = !!F.label, d = F.dur || 0, n = F.list?.length || 0;
-    state.textContent = !has ? 'Idle' : F.generating ? 'Generating speech…' : F.paused ? 'Paused' : 'Playing in Discord'; title.textContent = title.title = F.label || (tts ? 'Nothing speaking' : 'No sound playing');
-    el.classList.toggle('idle', !has); bar.max = d || 1; bar.disabled = !has || !d; tot.textContent = d ? mmss(d) : '–:––'; if (!has) { bar.value = 0; cur.textContent = '0:00'; }
-    stop.disabled = !has;
-    delete restart.dataset.speechLocked;
-    restart.disabled = pause.disabled = !has || !!F.generating; back.disabled = fwd.disabled = !has || !d;
-    const pl = F.paused || !has; setIc(pause.firstChild, pl ? 'play' : 'pause'); pause.title = pause.ariaLabel = F.paused ? 'Resume' : 'Pause';
-    stop.title = stop.ariaLabel = n > 1 ? 'Stop all sounds' : 'Stop';
-    if (!tts) { loop.classList.toggle('on', !!F.loop); loop.title = F.loop ? 'Repeat: on' : 'Repeat: off'; many.style.visibility = n > 1 ? '' : 'hidden'; many.lastChild.textContent = `${n} playing`; }
-    const v = Math.round((S.queue.vols?.[k] ?? 1) * 100); if (document.activeElement !== vol) { vol.value = v; vl.textContent = v + '%'; }
-    tick();
-  };
-  return { el, upd };
-}
 // Live graph of the music level (1 = full, 0.25 = turned down); samples 10x/s, drawn only while visible
 let ARTEL = null; // reuse the cover image so it does not blink on every update
 const ART = (yt) => (ARTEL?.dataset.yt === yt ? ARTEL : (ARTEL = h('img', { class: 'thumb big', 'data-yt': yt, src: `https://i.ytimg.com/vi/${yt}/mqdefault.jpg`, alt: '', referrerpolicy: 'no-referrer' })));
@@ -998,9 +975,8 @@ function musicPlayer(M) {
     oninput: () => { drag = true; cur.textContent = mm(bar.value); }, onchange: () => { drag = false; mc('seek', { v: +bar.value }); } });
   const tick = () => { if (drag) return; const p = Math.min(M.pos + (M.paused ? 0 : (Date.now() - t0) / 1000), M.dur || 1e9); bar.value = p; bar.style.setProperty('--p', (M.dur ? p / M.dur * 100 : 0) + '%'); cur.textContent = mm(p); };
   tick(); MT = setInterval(() => { if (!bar.isConnected) return clearInterval(MT); tick(); }, 500);
-  const vol = h('input', { type: 'range', min: 0, max: 150, value: Math.round(M.vol * 100), 'aria-label': 'Music volume', oninput: (e) => { vl.textContent = e.target.value + '%'; }, onchange: (e) => mc('vol', { v: e.target.value / 100 }) });
+  const vol = h('input', { type: 'range', min: 0, max: 150, class: 'grow', value: Math.round(M.vol * 100), 'aria-label': 'Music volume', oninput: (e) => { vl.textContent = e.target.value + '%'; }, onchange: (e) => mc('vol', { v: e.target.value / 100 }) });
   const vl = h('span', { class: 'small mut tnum' }, Math.round(M.vol * 100) + '%');
-  const txt = (t, label, fn, on) => h('button', { class: 'btn icon sm ghost' + (on ? ' on' : ''), title: label, 'aria-label': label, onclick: fn }, t);
   const rp = { off: ['', 'Repeat: off'], all: ['', 'Repeat: all'], one: ['1', 'Repeat: this song'] }[M.repeat || 'off'];
   return h('div', { class: 'player' },
     h('div', { class: 'row' }, M.yt ? ART(M.yt) : ic('head'),
@@ -1008,14 +984,15 @@ function musicPlayer(M) {
     h('div', { class: 'row' }, cur, bar, tot),
     h('div', { class: 'row ctrls' },
       ib('shuffle', 'Shuffle queue', () => mc('shuffle'), 'ghost'),
-      ib('skip', 'Previous', () => mc('prev'), 'flip'),
-      txt('−10', 'Back 10 seconds', () => mc('jump', { v: -10 })),
+      ib('skip', 'Previous', () => mc('prev'), 'ghost flip'),
+      ib('back10', 'Back 10 seconds', () => mc('jump', { v: -10 }), 'ghost', !M.dur),
       h('button', { class: 'btn icon pri', title: M.paused ? 'Resume' : 'Pause', 'aria-label': M.paused ? 'Resume' : 'Pause', onclick: () => mc('pause') }, ic(M.paused ? 'play' : 'pause')),
-      txt('+10', 'Forward 10 seconds', () => mc('jump', { v: 10 })),
-      ib('skip', 'Next', () => mc('next')),
+      ib('forward10', 'Forward 10 seconds', () => mc('jump', { v: 10 }), 'ghost', !M.dur),
+      ib('skip', 'Next', () => mc('next'), 'ghost'),
       h('button', { class: 'btn icon sm ghost rep' + (M.repeat !== 'off' ? ' on' : ''), title: rp[1], 'aria-label': rp[1], onclick: () => mc('repeat') }, ic('repeat', 'sm'), rp[0] ? h('sup', {}, rp[0]) : null)),
-    h('div', { class: 'row' }, ib('stop', 'Stop music', () => act('stopmusic').catch(errT), 'ghost danger'),
-      M.yt ? h('button', { class: 'btn sm ghost', title: 'Pause in Discord and keep listening only in your browser', onclick: () => { const p = Math.floor(+bar.value); if (!M.paused) mc('pause'); preview('yt:' + M.yt, null, `/api/music/preview/${M.yt}?ss=${p}`, { id: M.yt, title: M.label, dur: M.dur, off: p }); } }, ic('head', 'sm'), 'Listen privately') : null, h('span', { class: 'grow' }), ic('vol', 'sm'), h('div', { style: 'width:130px' }, vol), vl), duckGraph(M));
+    h('div', { class: 'row musicLevel' }, ic(M.vol ? 'vol' : 'vol-x'), vol, vl),
+    h('div', { class: 'row musicActions' }, h('button', { class: 'btn sm ghost danger', 'aria-label': 'Stop music', title: 'Stop music and clear the queue', onclick: () => act('stopmusic').catch(errT) }, ic('stop', 'sm'), 'Stop'),
+      M.yt ? h('button', { class: 'btn sm ghost', title: 'Pause in Discord and keep listening only in your browser', onclick: () => { const p = Math.floor(+bar.value); if (!M.paused) mc('pause'); preview('yt:' + M.yt, null, `/api/music/preview/${M.yt}?ss=${p}`, { id: M.yt, title: M.label, dur: M.dur, off: p }); } }, ic('head', 'sm'), 'Listen privately') : null));
 }
 const SUB = {};
 function seg(k, opts) {
@@ -1340,16 +1317,103 @@ function sndBuf(url) {
 }
 const own = (url) => url.startsWith('/'); // the page may only fetch its own server; Discord's CDN plays through an <audio> element
 const warm = (url) => { if (LS.get('monitor', false) && audio.ctx && own(url)) sndBuf(url).catch(() => {}); };
+let monitorGeneration = 0;
 function monitor(url, name) {
+  const generation = monitorGeneration;
   if (!LS.get('monitor', false)) return; const vol = Math.min(1, (S.queue.vols?.master ?? 1) * (S.queue.vols?.sfx ?? 1));
   if (!own(url)) { const el = new Audio(url), m = { src: { stop: () => el.pause() }, name }; el.volume = vol; MON.push(m); el.onended = () => { MON = MON.filter((x) => x !== m); }; el.play().catch(() => {}); return; }
-  sndBuf(url).then((buf) => { const src = audio.ctx.createBufferSource(), g = audio.ctx.createGain(); g.gain.value = Math.min(1.5, (S.queue.vols?.master ?? 1) * (S.queue.vols?.sfx ?? 1));
+  sndBuf(url).then((buf) => { if (generation !== monitorGeneration) return; const src = audio.ctx.createBufferSource(), g = audio.ctx.createGain(); g.gain.value = Math.min(1.5, (S.queue.vols?.master ?? 1) * (S.queue.vols?.sfx ?? 1));
     src.buffer = buf; src.connect(g).connect(audio.ctx.destination); const m = { src, name }; MON.push(m); src.onended = () => { MON = MON.filter((x) => x !== m); }; src.start(); }).catch(() => {});
 }
-function monitorStop(name) { MON = MON.filter((m) => { if (name != null && m.name !== name) return true; try { m.src.stop(); } catch {} return false; }); }
+function monitorStop() {
+  monitorGeneration++;
+  waitingMonitors.clear();
+  for (const m of MON) { try { m.src.stop(); } catch {} }
+  MON = [];
+}
+function stopSounds() {
+  monitorStop();
+  if (PV && !PV.yt) preview(PV.id, PV.b);
+  act('stop').catch(errT);
+}
+const soundModes = { queue: 'Play in order', overlap: 'Overlap sounds', replace: 'Replace current sound' };
+function soundMode() {
+  const multi = LS.get('multi', null);
+  return LS.get('soundMode', multi == null ? 'queue' : multi ? 'overlap' : 'replace');
+}
+const waitingMonitors = new Map();
+function playCustom(x) {
+  const mode = soundMode(), generation = monitorGeneration;
+  act('sound', { id: x.id, multi: mode === 'overlap', sequential: mode === 'queue' }).then(result => {
+    if (!LS.get('monitor', false) || generation !== monitorGeneration) return;
+    // Older servers acknowledge playback without a queue ID and play immediately.
+    if (!result?.id) return monitor(sndUrl(x), x.name);
+    waitingMonitors.set(result.id, x);
+    syncMonitors();
+  }).catch(errT);
+}
+function syncMonitors() {
+  const fx = S.queue.fx;
+  for (const [id, x] of waitingMonitors) {
+    if (fx?.pending?.some(item => item.id === id)) continue;
+    waitingMonitors.delete(id);
+    if (fx?.list?.some(item => item.id === id)) monitor(sndUrl(x), x.name);
+  }
+}
+// Discord handles native playback itself. Estimate the end from the audio metadata.
+const nativeSounds = new Map();
+function nativeIndicator(key, url) {
+  const audio = new Audio(), start = performance.now();
+  const clear = () => {
+    if (nativeSounds.get(key) !== audio) return;
+    nativeSounds.delete(key);
+    drawSoundActivity();
+  };
+  nativeSounds.set(key, audio);
+  drawSoundActivity();
+  audio.preload = 'metadata';
+  audio.onloadedmetadata = () => {
+    if (Number.isFinite(audio.duration)) setTimeout(clear, audio.duration * 1000 - (performance.now() - start));
+  };
+  audio.src = url;
+  setTimeout(clear, 5500);
+}
+function drawSoundActivity() {
+  if (S.tab !== 'sounds') return;
+  const fx = S.queue.fx, pending = fx?.pending || [];
+  const active = (fx?.list || []).filter(x => !x.paused);
+  const keys = new Set([...active.map(x => x.soundKey), ...nativeSounds.keys()]);
+  const counts = new Map();
+  for (const { soundKey } of pending) counts.set(soundKey, (counts.get(soundKey) || 0) + 1);
+  for (const card of document.querySelectorAll('.dscard[data-sound]')) {
+    const key = card.dataset.sound, n = counts.get(key), playing = keys.has(key);
+    card.classList.toggle('playing', playing);
+    const status = [playing && 'Playing', n && n + ' pending'].filter(Boolean).join(' · ');
+    $('.dsplay', card).setAttribute('aria-description', status);
+    $('.soundPending', card).textContent = n ? '+' + n : '';
+  }
+  const totals = new Map([['all', pending.length]]);
+  if (pending.length) for (const x of S.sounds) {
+    const n = counts.get(String(x.id));
+    if (!n) continue;
+    const boards = x.boards.map(id => 'b' + id);
+    if (x.fav) boards.push('fav');
+    for (const id of boards) totals.set(id, (totals.get(id) || 0) + n);
+  }
+  for (const badge of document.querySelectorAll('[data-pending]')) {
+    const n = totals.get(badge.dataset.pending) || 0;
+    const label = n ? n + ' pending' : '';
+    if (badge.dataset.count === String(n)) continue;
+    badge.dataset.count = String(n);
+    badge.title = label;
+    badge.setAttribute('aria-label', label);
+    badge.replaceChildren(n ? [ic('clock', 'sm'), String(n)] : []);
+  }
+}
 function sndCard({ key, name, emo, title, off, locked, play, pv, del, badge, color, fav, onFav, edit, sel, hk, rm, url }) {
-  return h('div', { class: 'dscard' + (locked ? ' locked' : '') + (off ? ' off' : '') + (edit ? ' edit' : '') + (sel ? ' sel' : ''), title, 'data-audio': url, style: color ? `--c:${color}` : null, onpointerenter: url && !off ? () => warm(url) : null, onfocusin: url && !off ? () => warm(url) : null },
+  return h('div', { class: 'dscard' + (locked ? ' locked' : '') + (off ? ' off' : '') + (edit ? ' edit' : '') + (sel ? ' sel' : ''), title, 'data-sound': key, 'data-audio': url, style: color ? `--c:${color}` : null, onpointerenter: url && !off ? () => warm(url) : null, onfocusin: url && !off ? () => warm(url) : null },
     h('button', { class: 'dsplay', disabled: off, 'aria-pressed': sel == null ? null : String(sel), 'aria-label': sel != null ? `Select ${name}` : edit ? `Edit ${name}` : `Play ${name} in Discord`, onclick: (e) => { const c = e.currentTarget.parentNode; c.classList.add('hit'); setTimeout(() => c.classList.remove('hit'), 400); play(); } }, emo, h('span', { class: 'dsname ell' }, name)),
+    h('span', { class: 'soundPending', title: 'Pending plays' }),
     pv ? ib('head', `Preview ${name} (only you hear it)`, (e) => { e.currentTarget.dataset.name = name; pv(e.currentTarget); }, 'ghost dspv' + (PV?.id === key ? ' on' : '')) : null,
     del ? ib('trash', `Delete ${name}`, del, 'ghost dsdel') : onFav ? ib('star', fav ? `Remove ${name} from favorites` : `Add ${name} to favorites`, onFav, 'ghost dsdel dsfav' + (fav ? ' on' : '')) : null, locked ? h('span', { class: 'dslock' }, ic('lock', 'sm')) : null, rm ? ib('x', `Remove ${name} from recent`, rm, 'ghost dsdel dsrm') : null, badge || hk ? h('span', { class: 'dsbadge' }, [hk && hkName(hk), badge].filter(Boolean).join(' · ')) : null);
 }
@@ -1366,11 +1430,11 @@ function dsPanel() {
   const custom = (y, badge) => { const x = S.sounds.find((z) => z.id === +y.id) || { ...y, boards: [] }, edit = SEDIT && ctl && mine, pick = SSEL && ctl && mine;
     if (pick) { const on = SSEL.has(x.id); return sndCard({ key: x.id, name: x.name, emo: cEmo(x), color: x.color, badge: on ? '✓' : badge, sel: on, title: `Select "${x.name}"`, play: () => { on ? SSEL.delete(x.id) : SSEL.add(x.id); selDraw(); }, pv: (b) => preview(x.id, b) }); }
     return sndCard({ key: x.id, name: x.name, emo: cEmo(x), color: x.color, badge, edit, fav: x.fav, off: !edit && (!ctl || !inV), title: edit ? `Edit "${x.name}"` : why(null) || `Play "${x.name}" in Discord`,
-      play: edit ? () => editSound(x) : () => { monitor(sndUrl(x), x.name); act('sound', { id: x.id, multi: LS.get('multi', true) }).catch(errT); refresh(); }, pv: (b) => preview(x.id, b), hk: hkOf(x.id), rm: rmOf(x, badge), url: sndUrl(x),
+      play: edit ? () => editSound(x) : () => { playCustom(x); refresh(); }, pv: (b) => preview(x.id, b), hk: hkOf(x.id), rm: rmOf(x, badge), url: sndUrl(x),
       del: edit ? () => delSound(x) : null, onFav: () => favSound(x) }); };
   const viaBot = LS.get('dsbot', true);
   const disc = (x, badge) => { const alt = !!(x.locked || DS?.blocked), off = !ctl || !inV || (alt && !viaBot); /* alt: Discord's soundboard can't play it, so the bot plays the file like a custom sound */ return sndCard({ key: 'ds:' + x.id, name: x.name, emo: dEmo(x), badge, rm: rmOf(x, badge), locked: alt, off, url: `https://cdn.discordapp.com/soundboard-sounds/${x.id}`, title: why(alt && !viaBot ? x.locked || DS.blocked : null) || `Play "${x.name}" in Discord${alt ? ' (through the bot, like a custom sound)' : ''}`,
-    play: () => { monitor(`https://cdn.discordapp.com/soundboard-sounds/${x.id}`, x.name); act('dsound', { multi: LS.get('multi', true), id: x.id, src: x.src, name: x.name, emoji: x.emoji, emojiId: x.emojiId, native: !alt }).catch(errT); refresh(); }, pv: (b) => preview('ds:' + x.id, b, `https://cdn.discordapp.com/soundboard-sounds/${x.id}`) }); };
+    play: () => { monitor(`https://cdn.discordapp.com/soundboard-sounds/${x.id}`, x.name); act('dsound', { multi: LS.get('multi', true), id: x.id, src: x.src, name: x.name, emoji: x.emoji, emojiId: x.emojiId, native: !alt }).then(() => { if (!alt) nativeIndicator('ds:' + x.id, `https://cdn.discordapp.com/soundboard-sounds/${x.id}`); }).catch(errT); refresh(); }, pv: (b) => preview('ds:' + x.id, b, `https://cdn.discordapp.com/soundboard-sounds/${x.id}`) }); };
   if (!REC) api(`/bots/${S.botId}/topsounds?order=recent&g=${S.guildId}`).then((l) => { REC = l; if (S.tab === 'sounds') renderSide(); }).catch(() => { REC = []; });
   const cust = SUB.snd !== 'dc', kind = (x) => (x.kind === 'custom') === cust, used2 = [['top', 'Most used'], ['recent', 'Recent']];
   const tabs = cust ? used2 : [['guild', `This server${DS?.guild ? ` (${DS.guild.length})` : ''}`], ['def', `Discord defaults${DS?.defaults ? ` (${DS.defaults.length})` : ''}`], ...used2];
@@ -1392,29 +1456,36 @@ function dsPanel() {
   else { items = sorted(view, sdef, dsl.filter(f)).map((x) => arr ? arrCard(x, dEmo(x)) : disc(x)); empty = sub === 'guild' ? 'This server has no custom sounds yet.' : 'No default sounds.'; }
   const grid = h('div', { class: 'dsgrid' }, items.length ? items : h('div', { class: 'small mut' }, DSQ ? 'No sounds match.' : empty));
   if (arr) arrangeable(grid, view, renderSide);
-  const used = DS?.guild?.length || 0, pct = DS?.slots ? Math.min(100, used / DS.slots * 100) : 0;
+  const locked = DS?.guild?.filter(x => x.locked).length || 0;
+  const available = (DS?.guild?.length || 0) - locked;
   const go = (v) => { ARR = null; SUB[key] = v; if (v === 'top') TOP = null; if (v === 'recent') REC = null; renderSide(); };
-  return h('div', { class: 'sec' },
-    h('input', { type: 'search', placeholder: mine ? 'Search all boards' : cust ? 'Filter sounds' : 'Search Discord sounds', 'aria-label': 'Filter sounds', value: DSQ, disabled: arr, oninput: (e) => { DSQ = e.target.value; $('.dsgrid')?.replaceWith(dsPanel().querySelector('.dsgrid')); } }),
-    h('div', { class: 'bchips', onscroll: (e) => { CHX = e.currentTarget.scrollLeft; } }, chips.map(([v, e, l, n, c]) => h('button', { class: 'bchip' + (sub === v ? ' on' : ''), 'aria-pressed': String(sub === v), style: c ? `--c:${c}` : null, onclick: () => go(v) }, e ? h('span', {}, e) : null, l, h('span', { class: 'mut' }, String(n)))),
+  const boardOptions = toolOptions('boardOptions', 'Playback settings', cust && ctl ? soundModes[soundMode()] : '',
+    cust && ctl ? h('label', { class: 'f' }, 'When I play another sound',
+      h('select', { onchange: e => { LS.set('soundMode', e.target.value); renderSide(); } },
+        Object.entries(soundModes).map(([value, label]) => h('option', { value, selected: value === soundMode() }, label)))) : null,
+    h('div', { id: 'mvol', class: 'col' }),
+    h('label', { class: 'row small', title: 'Plays the sound in your browser at the same time as in Discord, so you hear it instantly. Mute or deafen yourself in Discord to avoid hearing it twice.' },
+      h('input', { type: 'checkbox', checked: !!LS.get('monitor', false), onchange: (e) => { LS.set('monitor', e.target.checked); if (!e.target.checked) monitorStop(); } }), h('span', { class: 'grow' }, 'Also play in my browser (hear it instantly)')),
+    !cust && DS?.guild ? h('div', { class: 'small mut' },
+      `Server sounds · ${available} available · ${locked} locked · ${DS.slots} slots`) : null,
+    !cust && ctl ? h('label', { class: 'row small', title: 'On: a new sound plays over the ones already playing (limit is in the bot settings). Off: it replaces them.' }, h('input', { type: 'checkbox', checked: LS.get('multi', true), onchange: (e) => LS.set('multi', e.target.checked) }), h('span', { class: 'grow' }, 'Play sounds at the same time')) : null,
+    !cust && ctl ? h('label', { class: 'row small', title: "When Discord's soundboard can't play a sound, the bot plays the file itself. Off keeps those sounds locked." }, h('input', { type: 'checkbox', checked: viaBot, onchange: (e) => { LS.set('dsbot', e.target.checked); renderSide(); } }), h('span', { class: 'grow' }, 'Play locked sounds as custom sounds')) : null,
+    cust && ctl ? h('div', { class: 'row small' }, h('label', { class: 'row grow', title: 'Set a key in Edit. Works only while this page is focused.' }, h('input', { type: 'checkbox', checked: LS.get('hkon', true), onchange: (e) => LS.set('hkon', e.target.checked) }), 'Sound hotkeys'), h('button', { class: 'btn sm', onclick: entranceModal }, 'Entrance sounds')) : null);
+  return h('div', { class: 'col boardBody' },
+    boardOptions,
+    h('input', { type: 'search', placeholder: mine ? 'Search all boards' : cust ? 'Filter sounds' : 'Search Discord sounds', 'aria-label': 'Filter sounds', value: DSQ, disabled: arr, oninput: (e) => { DSQ = e.target.value; $('.dsgrid')?.replaceWith(dsPanel().querySelector('.dsgrid')); drawSoundActivity(); } }),
+    h('div', { class: 'bchips', onscroll: (e) => { CHX = e.currentTarget.scrollLeft; } }, chips.map(([v, e, l, n, c]) => h('button', { class: 'bchip' + (sub === v ? ' on' : ''), 'aria-pressed': String(sub === v), style: c ? `--c:${c}` : null, onclick: () => go(v) }, e ? h('span', {}, e) : null, l, h('span', { class: 'mut' }, String(n)), h('span', { class: 'pendingCount', role: sub === v ? 'status' : null, 'data-pending': v }))),
       tabs.map(([v, l]) => h('button', { class: 'bchip' + (sub === v ? ' on' : ''), 'aria-pressed': String(sub === v), onclick: () => go(v) }, l)),
       ctl && cust ? h('button', { class: 'bchip', title: 'New board', 'aria-label': 'New board', onclick: () => editBoard() }, ic('plus', 'sm')) : null),
-    h('div', { class: 'row' }, h('b', { class: 'grow ell' }, mine ? (board ? `${board.emoji || ''} ${board.name}` : sub === 'fav' ? '★ Favorites' : 'All custom sounds') : tabs.find((t) => t[0] === sub)[1]),
+    h('div', { class: 'row boardTitle' },
       mine && ctl && !arr && S.sounds.length ? h('button', { class: 'btn sm' + (SSEL ? ' pri' : ''), 'aria-pressed': String(!!SSEL), onclick: () => { SSEL = SSEL ? null : new Set(); SEDIT = false; renderSide(); } }, SSEL ? 'Cancel' : 'Select') : null,
       mine && ctl && !arr && !SSEL && S.sounds.length ? h('button', { class: 'btn sm' + (SEDIT ? ' pri' : ''), 'aria-pressed': String(SEDIT), onclick: () => { SEDIT = !SEDIT; renderSide(); } }, SEDIT ? 'Done' : 'Edit') : null,
       board && ctl ? ib('more', 'Board options', (e) => boardMenu(e.currentTarget, board), 'ghost') : null,
-      sub === 'recent' && ctl && (REC || []).some(kind) ? h('button', { class: 'btn sm ghost', onclick: () => clearRecent(cust ? 'sounds' : 'Discord sounds', () => forget()) }, 'Clear all') : null, mine ? null : ib('list', 'Refresh', () => { DS = null; TOP = null; REC = null; renderSide(); }, 'ghost')),
+      sub === 'recent' && ctl && (REC || []).some(kind) ? h('button', { class: 'btn sm ghost', onclick: () => clearRecent(cust ? 'sounds' : 'Discord sounds', () => forget()) }, 'Clear all') : null),
     bar,
     SSEL && mine && ctl ? h('div', { class: 'row selbar' }, h('button', { class: 'btn sm', onclick: () => { const all = SSHOW.every((id) => SSEL.has(id)); for (const id of SSHOW) all ? SSEL.delete(id) : SSEL.add(id); selDraw(); } }, 'Select all'), h('span', { class: 'grow small mut' }, `${SSEL.size} selected`),
       h('button', { class: 'btn sm pri', disabled: !SSEL.size, onclick: copySoundsModal }, ic('copy', 'sm'), 'Copy to bot')) : null,
-    h('label', { class: 'row small', title: 'Plays the sound in your browser at the same time as in Discord, so you hear it instantly. Mute or deafen yourself in Discord to avoid hearing it twice.' },
-      h('input', { type: 'checkbox', checked: !!LS.get('monitor', false), onchange: (e) => { LS.set('monitor', e.target.checked); if (!e.target.checked) monitorStop(); } }), h('span', { class: 'grow' }, 'Also play in my browser (hear it instantly)')),
-    ctl ? h('label', { class: 'row small', title: 'On: a new sound plays over the ones already playing (limit is in the bot settings). Off: it replaces them.' }, h('input', { type: 'checkbox', checked: LS.get('multi', true), onchange: (e) => LS.set('multi', e.target.checked) }), h('span', { class: 'grow' }, 'Play sounds at the same time')) : null,
-    !cust && ctl ? h('label', { class: 'row small', title: "When Discord's soundboard can't play a sound, the bot plays the file itself. Off keeps those sounds locked." }, h('input', { type: 'checkbox', checked: viaBot, onchange: (e) => { LS.set('dsbot', e.target.checked); renderSide(); } }), h('span', { class: 'grow' }, 'Play locked sounds as custom sounds')) : null,
-    cust && ctl ? h('div', { class: 'row small' }, h('label', { class: 'row grow', title: 'Set a key in Edit. Works only while this page is focused.' }, h('input', { type: 'checkbox', checked: LS.get('hkon', true), onchange: (e) => LS.set('hkon', e.target.checked) }), 'Sound hotkeys'), h('button', { class: 'btn sm', onclick: entranceModal }, 'Entrance sounds')) : null,
     (sub === 'guild' || sub === 'def') && DS?.blocked ? h('div', { class: 'dsnote' }, ic('lock', 'sm'), h('span', {}, DS.blocked + (inV && viaBot ? ' Sounds play through the bot like custom sounds instead.' : ''))) : null,
-    sub === 'guild' && DS && !DS.err ? h('div', { class: 'dsmeter' }, h('div', { class: 'row small' }, h('span', { class: 'grow' }, 'Server sound slots'), h('b', { class: 'tnum' }, `${used} / ${DS.slots}`), h('span', { class: 'badge' + (DS.tier ? ' acc' : '') }, DS.tier ? `Boost level ${DS.tier}` : 'No boosts')),
-      h('div', { class: 'meter' }, h('div', { style: `width:${pct}%` })), DS.guild.some((x) => x.locked) ? h('div', { class: 'small mut' }, viaBot ? 'Sounds locked by lost boosts play through the bot like custom sounds.' : 'Some sounds are locked because the server lost boosts.') : null) : null,
     grid);
 }
 const COLS = Object.assign({ chw: 250, sdw: 360 }, LS.get('cols', {}));
@@ -1466,7 +1537,13 @@ function ytBox() {
   return (YTBOX = h('div', { class: 'col' }, mode, yin, yres));
 }
 function musicWin() { YTBOX = null; modal('Find music', ytBox()); }
-function musicPanel() { return [h('div', { id: 'mvol', class: 'vols' }), can('sound') ? h('button', { class: 'btn pri', onclick: musicWin }, ic('search', 'sm'), 'Find music') : null, h('div', { id: 'queue', class: 'col' })].filter(Boolean); }
+function musicPanel() {
+  return [
+    toolHeading('Music', can('sound') ? h('button', { class: 'btn pri sm', onclick: musicWin }, ic('search', 'sm'), 'Find music') : null),
+    h('div', { id: 'queue' }),
+    toolOptions('musicOptions', 'Audio settings', '', h('div', { id: 'mvol' }), h('div', { id: 'duckSettings' })),
+  ];
+}
 const VROW = {};
 function volRowEl(k, label) {
   const R = (VROW[k] ||= (() => { const vl = h('span', { class: 'small mut tnum' }), inp = h('input', { type: 'range', min: 0, max: 150, class: 'grow', 'aria-label': label, oninput: (e) => { vl.textContent = e.target.value + '%'; }, onchange: (e) => act('vol', { k, v: e.target.value / 100 }).catch(errT) });
@@ -1475,8 +1552,15 @@ function volRowEl(k, label) {
   return R.el;
 }
 function renderQueue() {
-  const q = $('#queue'); if (!q) return; const Q = S.queue, t = S.tab, M = Q.music;
-  const mv = $('#mvol'), vr = volRowEl('master', 'Master volume'); if (mv && mv.firstChild !== vr) mv.replaceChildren(vr);
+  const mv = $('#mvol');
+  if (!mv) return;
+  const Q = S.queue, t = S.tab, M = Q.music;
+  const rows = [volRowEl('master', 'Master volume')];
+  if (t === 'sounds') { rows.push(volRowEl('sfx', 'Sound volume')); drawSoundActivity(); }
+  if (t === 'tts') rows.push(volRowEl('tts', 'Speech volume'));
+  if (mv.firstChild !== rows[0]) mv.replaceChildren(rows);
+  const q = $('#queue');
+  if (!q) return;
   const empty = (x) => h('div', { class: 'empty' }, x);
   const recent = (kind) => { const L = (Q.history || []).map((x, i) => [x, i]).filter(([x]) => x.kind === kind);
     const ok = can(kind === 'tts' ? 'tts' : 'sound');
@@ -1485,17 +1569,23 @@ function renderQueue() {
       x.tts && S.tab === 'tts' ? ib('copy', 'Put text back in the box', () => { const ta = $('#ttsin'); if (!ta) return; ta.value = x.text || x.label; ta.dispatchEvent(new Event('input')); ta.focus(); }, 'ghost') : null,
       x.tts && can('sound') ? h('button', { class: 'btn sm ghost speechAction', title: 'Save to soundboard', onclick: () => { const name = prompt('Sound name', x.label.slice(0, 32)); if (name != null) addNamed(name, (name) => speechAct('savesound', { board: curBoard(), i, name })).then((n) => { if (n != null) { toast('Saved to soundboard'); loadSounds(); } }).catch(errT); } }, 'Save') : null,
       ok ? ib('x', 'Remove from recent', () => act('forget', { k: kind, i, label: x.label }).catch(errT), 'ghost') : null))].filter(Boolean) : [empty('Nothing played yet.')]; };
-  if (t === 'music') { YTDRAW?.();
+  if (t === 'music') {
+    YTDRAW?.();
+    $('#duckSettings').replaceChildren(M ? duckGraph(M) : null);
     const mc = (d, x = {}) => act('music', { do: d, ...x }).catch(errT);
-    const up = M?.queue.length ? [h('div', { class: 'row' }, h('span', { class: 'small mut grow' }, `${M.queue.length} song${M.queue.length > 1 ? 's' : ''}`), h('button', { class: 'btn sm ghost', onclick: () => mc('clear') }, 'Clear')),
-      M.queue.map((x, i) => h('div', { class: 'li' }, h('span', { class: 'small mut' }, i + 1), h('span', { class: 'ell grow' }, x), ib('x', 'Remove', () => mc('remove', { i }), 'ghost')))] : empty('Queue is empty. Use Find music to add songs.');
+    const up = M?.queue.length ? [h('div', { class: 'row' }, h('span', { class: 'grow' }), h('button', { class: 'btn sm ghost', onclick: () => mc('clear') }, ic('trash', 'sm'), 'Clear queue')),
+      M.queue.map((x, i) => h('div', { class: 'li' }, h('span', { class: 'small mut' }, i + 1), h('span', { class: 'ell grow' }, x), ib('x', 'Remove', () => mc('remove', { i }), 'ghost')))] : M ? empty('No more songs in the queue.') : h('div', { class: 'empty musicEmpty' }, ic('music'), h('b', {}, 'Your queue is empty'),
+      can('sound') ? 'Use Find music to search for songs or paste a YouTube or Spotify link.' : 'Songs will appear here when someone adds music.');
     const tab = seg('music', [['queue', `Up next${M?.queue.length ? ` (${M.queue.length})` : ''}`], ['recent', 'Recent']]);
-    return q.replaceChildren(musicPlayer(M) || h('div', { class: 'li mut' }, ic('head', 'sm'), h('span', { class: 'grow' }, 'No music playing')), tab, SUB.music === 'queue' ? up : h('div', { class: 'col' }, recent('music')));
+    return q.replaceChildren(musicPlayer(M), tab, SUB.music === 'queue' ? up : h('div', { class: 'col' }, recent('music')));
   }
-  const now = fxPlayer(Q.fx, t);
-  const opts = [['recent', t === 'tts' ? 'Recent TTS' : 'Recent sounds']];
-  if (t === 'sounds') { if (q.firstChild !== now || q.childNodes.length > 1) q.replaceChildren(now); return; }
-  q.replaceChildren(now, opts.length > 1 ? seg(t, opts) : h('b', {}, 'Recent'), ...recent('tts'));
+  const speech = Q.fx?.kind === 'tts' ? Q.fx : null;
+  q.replaceChildren(speech ? h('div', { class: 'row speakingNow' }, ic('wave'),
+    h('div', { class: 'grow' }, h('div', { class: 'small mut' }, speech.generating ? 'Generating speech…' : speech.paused ? 'Paused' : 'Speaking in room'),
+      h('div', { class: 'ell' }, speech.label)),
+    speech.generating ? null : ib(speech.paused ? 'play' : 'pause', speech.paused ? 'Resume speech' : 'Pause speech', () => act('fx', { do: 'pause' }).catch(errT)),
+    ib('stop', 'Stop speech and sounds', stopSounds, 'danger')) : null,
+    h('b', {}, 'Recent speech'), ...recent('tts'));
   updateSpeech();
 }
 async function loadSounds() { const id = S.botId; try { const [s, b] = await Promise.all([api(`/bots/${id}/sounds`), api(`/bots/${id}/boards`)]); if (id !== S.botId) return;
@@ -1511,12 +1601,40 @@ function soundsPanel() {
     const f = e.target.files[0]; e.target.value = ''; if (f) uploadSound(f);
   } });
   const cust = SUB.snd !== 'dc';
+  const toolsOpen = !!SUB.boardTools, expanded = !!SUB.expandedBoard;
+  const tools = h('button', { class: 'btn sm boardTools', 'aria-expanded': String(toolsOpen),
+    title: 'Search, playback settings and editing', onclick: () => {
+      SUB.boardTools = !toolsOpen;
+      if (toolsOpen) { DSQ = ''; ARR = null; SEDIT = false; SSEL = null; }
+      $('#side').scrollTop = 0;
+      renderSide();
+      $('.boardTools').focus({ preventScroll: true });
+    } }, ic('tune', 'sm'), 'Tools');
+  const expand = ib(expanded ? 'collapse' : 'expand', expanded ? 'Exit expanded view' : 'Expand soundboard', () => {
+    SUB.expandedBoard = !expanded;
+    renderSide();
+    $('.boardExpand').focus({ preventScroll: true });
+  }, 'boardExpand');
+  expand.setAttribute('aria-pressed', String(expanded));
   return [
-    h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Sound type' }, [['mine', 'My soundboards'], ['dc', 'Discord sounds']].map(([v, l]) => h('button', { role: 'tab', 'aria-selected': String((v === 'mine') === cust), class: (v === 'mine') === cust ? 'on' : '', onclick: () => { ARR = null; SUB.snd = v; DSQ = ''; CHX = 0; renderSide(); } }, l))),
-    h('div', { id: 'mvol', class: 'vols' }),
-    h('div', { id: 'queue' }),
-    !cust ? null : h('div', { class: 'row sndhead' }, h('b', { class: 'grow' }, 'Soundboard'), ctl ? h('button', { class: 'btn sm', 'aria-haspopup': 'menu', onclick: (e) => pop(e.currentTarget, [{ icon: 'upload', label: 'Upload a file', fn: () => file.click() }, { icon: 'search', label: 'Find online', fn: importWin }, can('tts') ? { icon: 'wave', label: 'Make from TTS', fn: () => setTab('tts') } : null]) }, ic('plus', 'sm'), 'Add sound') : null,
-      ctl ? h('button', { class: 'btn sm danger', onclick: () => act('stop').catch(errT) }, ic('stop', 'sm'), 'Stop') : null, file),
+    h('div', { class: 'row toolHeading' },
+      h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Sound type' },
+        [['mine', 'My soundboards'], ['dc', 'Discord sounds']].map(([v, label]) => {
+          const active = (v === 'mine') === cust;
+          return h('button', { role: 'tab', 'aria-selected': String(active), class: active ? 'on' : '', onclick: () => {
+            if (active) return;
+            ARR = null; SUB.snd = v; DSQ = ''; CHX = 0;
+            $('#side').scrollTop = 0;
+            renderSide();
+            $('.toolHeading [aria-selected=true]').focus({ preventScroll: true });
+            if (v === 'dc') refreshDS();
+            else loadSounds();
+          } }, label);
+        })),
+      cust && ctl ? h('button', { class: 'btn sm pri', title: 'Add sound', 'aria-label': 'Add sound', 'aria-haspopup': 'menu', onclick: (e) => pop(e.currentTarget, [{ icon: 'upload', label: 'Upload a file', fn: () => file.click() }, { icon: 'search', label: 'Find online', fn: importWin }, can('tts') ? { icon: 'wave', label: 'Make from TTS', fn: () => setTab('tts') } : null]) }, ic('plus', 'sm'), h('span', {}, 'Add sound')) : null,
+      tools,
+      ctl ? h('button', { class: 'btn sm danger', title: 'Stop all sounds and speech. Music keeps playing.', onclick: stopSounds }, ic('stop', 'sm'), 'Stop all') : null, expand),
+    file,
     dsPanel(),
   ].filter(Boolean);
 }
@@ -2036,7 +2154,7 @@ function devicesBox() {
     const code = h('input', { placeholder: 'Code shown on it', inputmode: 'numeric', maxlength: 9, 'aria-label': 'Pairing code' });
     const botLine = (b) => h('div', { class: 'small' }, h('span', { class: 'dot ' + (b.standby || b.paused ? '' : b.status) }), ' ', h('b', {}, b.name), ': ',
       b.paused ? 'moved away (not running)' : b.standby ? 'paused (in use elsewhere)' : b.status === 'online' ? (b.voice.length ? `running · ${b.voice.join(', ')}` : 'running') : b.status);
-    box.replaceChildren(h('div', { class: 'row' }, h('b', { class: 'grow' }, 'This device, profiles and linked devices'), h('button', { class: 'btn sm', onclick: (e) => { e.currentTarget.disabled = true; run('/admin/peers/refresh', { method: 'POST' }); } }, 'Refresh')),
+    box.replaceChildren(h('div', { class: 'row' }, h('b', { class: 'grow' }, 'This device, profiles and linked devices'), h('button', { class: 'btn sm', onclick: (e) => { e.currentTarget.disabled = true; run('/admin/peers/refresh', { method: 'POST' }); } }, ic('refresh', 'sm'), 'Refresh')),
       h('div', { class: 'col' }, h('b', {}, 'This device'),
         h('div', { class: 'row' }, name, h('button', { class: 'btn', onclick: () => run('/admin/device', { method: 'PUT', body: { name: name.value } }).then(() => toast('Saved')) }, 'Save')),
         h('p', { class: 'small mut' }, `ID ${v.device.id} · profile ${act?.name || 'Default'}. The name shows on your other devices and in their warnings.`)),

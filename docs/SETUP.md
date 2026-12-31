@@ -149,6 +149,17 @@ Leave the window open while you use it. To keep it running with auto-restart and
 
 Check your Discord server lets the bot use voice: it needs **Connect** and **Speak** in the rooms it joins, and **Use Soundboard** (usually on for everyone) to play Discord's own sounds.
 
+### Try the soundboard
+
+1. Join a voice channel and open **Sounds → My soundboards**. Choose **Add sound → Upload a file** to add a short clip.
+2. Open **Tools → Playback settings** and choose **Play in order**. Close **Tools** to return to the tiles.
+3. Tap the same tile three times before the first play finishes. The green tile shows **+2** and the board's clock badge counts down as each waiting sound starts.
+4. Select **Stop all** to stop sounds and speech and clear pending plays. Music continues. Discord controls native sounds and lets them finish.
+5. Switch to **Discord sounds** using the pinned tabs. On small screens, the expand icon keeps the switcher and **Stop all** visible while giving the tiles more space.
+
+If playback works but the queue indicators are missing after an upgrade, restart the updated VoiceLink server and reload the browser tab. **Overlap sounds** and **Replace current sound** play immediately, so they do not build a waiting list.
+
+
 Try it without Discord: `npm run demo` starts with fake servers and members (sign in with `demo` / `demo1234`). Don't use demo mode for real use.
 
 ---
@@ -355,7 +366,7 @@ done
 pwd
 ```
 
-Set `VL_QWEN_DIR` in VoiceLink's `.env` to the absolute directory printed by `pwd`. From the VoiceLink folder, run `node --env-file=.env scripts/test-qwen.js` to check generation and caching. Restart VoiceLink and choose **TTS → Speech engine → Qwen3-TTS · Local**. Preview a short phrase before speaking. The progress bar tracks model loading, text preparation, speech generation and audio decoding. During speech generation it advances with the frames produced against the 20-second limit. The final audio length is unknown until Qwen finishes speaking. Select **Cancel** to stop a preview, room request or soundboard save. A shared generation continues if someone else still needs it. Generation buttons stay disabled until the request finishes. If autoplay is blocked, press Play in the preview player. The player lets you replay without generating again. The same text and voice can reuse one of the last 24 clips in server memory. Saving to the soundboard keeps a permanent copy.
+Set `VL_QWEN_DIR` in VoiceLink's `.env` to the absolute directory printed by `pwd`. From the VoiceLink folder, run `node --env-file=.env scripts/test-qwen.js` to check generation and caching. Restart VoiceLink and choose **TTS → Voice settings → Speech engine → Qwen3-TTS · Local**. Preview a short phrase before speaking. The progress bar tracks model loading, text preparation, speech generation and audio decoding. During speech generation it advances with the frames produced against the 20-second limit. The final audio length is unknown until Qwen finishes speaking. Select **Cancel** to stop a preview, room request or soundboard save. A shared generation continues if someone else still needs it. Generation buttons stay disabled until the request finishes. If autoplay is blocked, press Play in the preview player. The player lets you replay without generating again. The same text and voice can reuse one of the last 24 clips in server memory. Saving to the soundboard keeps a permanent copy.
 
 The local engine uses English at normal speed and accepts up to 100 characters. It rejects audio at the 20-second cutoff. A new generation needs 2.25 GiB available RAM on Linux, runs at low priority, and times out after 150 seconds. Only one distinct phrase can generate at a time. A failed local request never falls back to Edge. API clients can add `"engine":"qwen","voice":"aiden"` to a TTS action. Discord slash commands and schedules use Edge.
 
@@ -375,7 +386,7 @@ The remote engine runs on a Windows 10/11 x64 CPU. The Pi manages Discord, audio
 2. Extract the **whole folder** to an SSD if possible. Start `Start.cmd` and keep the window open. Node, CPU binaries and models are included. If asked, allow the program on your trusted private network. The Pi connects to TCP 8765. Keep this port off the public internet.
 3. Copy the complete line beginning with `VLQ1|` for the PC address the Pi can reach. Usually this is the home LAN address, or the Tailscale IPv4 address if both devices use Tailscale.
 4. In VoiceLink, open **Admin → Remote Qwen**, paste the private pairing code, and press **Test and save**. VoiceLink checks the PC certificate and the code before saving it encrypted in the active profile. A blank field retests the saved connection. **Disconnect** removes the pairing from this profile.
-5. Select **TTS → Speech engine → Qwen3-TTS · Remote PC**. Pick an English voice or **NOESIS · Tagalog / Taglish (beta)**. Preview a short phrase. Repeating the same text and voice can use the PC's cache. The first generation after a model change or ten idle minutes includes model loading.
+5. Select **TTS → Voice settings → Speech engine → Qwen3-TTS · Remote PC**. Pick an English voice or **NOESIS · Tagalog / Taglish (beta)**. Preview a short phrase. Repeating the same text and voice can use the PC's cache. The first generation after a model change or ten idle minutes includes model loading.
 
 The remote engine uses the same limits and controls as the corresponding local voices. Cancelling a request closes its connection and stops active synthesis. A failed remote request does not fall back to Edge or the Pi. If a PC changes address, copy its new code and pair again. To revoke a code on the PC, close the program, remove `pairing-private.json` and restart it. Never share this file or a paired installation folder.
 

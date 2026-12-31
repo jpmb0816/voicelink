@@ -13,7 +13,7 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Platforms | Linux / Raspberry Pi (main, in daily use on a Pi 5) and Windows 10/11 (not tested on real Windows yet) |
 | Automated tests | 2026-12-31 on Linux ARM64 with Node 22.24.0. The isolated suite passed 24 checks including Electron UI (11 assertions). One installer check skipped. Discord and OAuth responses simulated. |
 | Speech checks | Local Qwen and Linux loopback tests passed, including pairing, cancellation, cache reuse, switching voices and unpairing. Edge cancellation used a simulated connection. |
-| Browser | Headless Chromium at widths 1366, 981, 390 and 320. Visually inspected sign-in, room, chat, tools and mobile controls. |
+| Browser | Headless Chromium at widths 1600, 1366, 981, 953, 390 and 320. Verified a 720 px sidebar and expanded soundboards at 953 × 431. Visually inspected sign-in, room, chat, tools and mobile controls. |
 | Dependencies | Root and desktop npm audits returned zero known vulnerabilities after updating Electron to 45.8.2 and electron-builder to 26.18.0. Desktop overrides cover tar, minimatch and semver. Windows x64 unpacked build verified. |
 
 ### What has been checked
@@ -31,11 +31,14 @@ Contents: 1 Status · 2 Pending · 3 Features · 4 Limits · 5 Architecture · 6
 | Entrance sounds | Simulated: passed | Someone really joining a room |
 | Soundboard panel in Discord (`/vl sounds`, `/vl soundpanel`) | Simulated clicks: passed | Real clicks in a real call |
 | Access tab (incl. many people at once, bulk remove) | Simulated and demo: passed | Real member search and names |
+| Web soundboards | Demo clip playback, pending counts, Stop all, legacy acknowledgements, automatic list updates and switching at the bottom of a simulated 90-sound list | Native Discord timing in a live call |
 | Sound hotkeys | Browser: passed | |
 | Music and Spotify | Real links, search and audio stream: passed (2026-12-15) | |
 | Side panel twitching | Positions stayed fixed under rapid updates. The shorter "Level 25%" label added afterwards was only syntax-checked | A look during a real call |
 
 ## 2. Pending
+
+- Check native sound indicators and locked sound fallback in a live Discord server. Discord supplies no playback end event to the panel, so native indicators use audio metadata and a timeout.
 
 - Verify the remote Qwen package on Windows 10 and 11, including pairing from a separate Pi, cancellation and switching between English and NOESIS. The automated remote test runs on Linux over loopback.
 
@@ -197,11 +200,14 @@ Everything is pushed to `main`. Nothing here has run on Windows yet; report resu
 **Music**
 - YouTube search and links, playlists, Spotify track / album / playlist links (plays the YouTube match).
 - Timeline, ±10 s, previous / next, shuffle, repeat, queue, volume, private listening.
-- Music lowers while a person talks or a TTS / sound plays (Silero speech detector), with a live level graph.
+- Music lowers while a person talks or a TTS / sound plays (Silero speech detector), with a live level graph under **Music → Audio settings**.
 
-**TTS** supports Edge voices and optional local or paired Qwen workers. English and experimental NOESIS Tagalog / Taglish synthesis support progress updates and cancellation. Users can manage recent phrases and save a clip as a sound. Drafts clear on reload. Saved phrases and voice preferences stay in the browser per account.
+**TTS → Voice settings** supports Edge voices and optional local or paired Qwen workers. English and experimental NOESIS Tagalog / Taglish synthesis support progress updates and cancellation. Users can manage recent phrases and save a clip as a sound. Drafts clear on reload. Saved phrases and voice preferences stay in the browser per account.
 
 **Sounds**
+- The pinned source switcher updates the selected list automatically. **Tools** groups search, settings, sorting and editing. Small screens offer an expanded view with the source switcher and Stop all pinned.
+- Custom sounds support sequential playback with up to 20 waiting plays, overlap and replacement. The browser retains earlier overlap preferences. The server sends sound keys and play IDs in `fx.list` and `fx.pending` so repeated plays count separately on every board containing a sound.
+- Stop all clears sounds, pending plays and speech while preserving music. Native Discord sounds play to completion.
 - Custom boards, shared `audioTimeline` waveform and trim controls for clips, uploads and saved sounds, local preview, favourites, most used, recent, Discord's own soundboard.
 - Add by upload, MyInstants, Freesound (needs a key) or direct link.
 - Sort by name or age, or drag into your own order (custom boards, Discord sounds, saved phrases). Layout profiles are per account and bot; the selected one is remembered per browser.
@@ -367,6 +373,7 @@ In `clips`, `len = 0` means the recording is still running or waiting to resume;
 - **2026-12-23**: crash on Discord voice errors fixed; soundboard jump fixed (side pane scroll); less flicker (skip unchanged renders, player updated in place); live captions removed (stored captions deleted); Access tab gives and removes access for many people at once; repeat mode restored after restart; files revalidated on every load.
 - **2026-12-23**: first real Windows install (two installer bugs fixed); gateway close 4014 handled; **Add sounds** permission; desktop soundboard app (`desktop/`, `server/appapi.js`) with Discord sign-in, a guide for each failed check, and cached sounds.
 - **2026-12-23**: server setup and uninstaller as .exe (NSIS), next to the scripts; both installers build into `dist/`. Project moved to the main branch.
+- **2026-12-31** — Simplified the web panel navigation, speech composer and music controls. Added compact soundboards, pinned switching, queue badges and active tile indicators. Fixed empty sound acknowledgements and kept music and sound stop actions independent.
 
 ---
 

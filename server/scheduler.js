@@ -61,7 +61,7 @@ async function run(hub, s) {
     case 'join': await se.join(p.channel, by); break;
     case 'leave': if (se.channelId) se.leave(by); break;
     case 'tts': needCh(); se.enqueue({ text: p.text, lang: p.lang, label: p.text.slice(0, 60) }); b.log(`${by} queued TTS`); break;
-    case 'sound': { needCh(); const r = q('SELECT name,file FROM sounds WHERE id=? AND bot_id=?').get(p.id, b.id); if (!r) throw new Error('Sound deleted'); se.enqueue({ file: path.join(DATA, 'sounds', r.file), label: r.name }); b.log(`${by} played ${r.name}`); break; }
+    case 'sound': { needCh(); const r = q('SELECT name,file FROM sounds WHERE id=? AND bot_id=?').get(p.id, b.id); if (!r) throw new Error('Sound deleted'); se.enqueue({ file: path.join(DATA, 'sounds', r.file), soundKey: String(p.id), label: r.name }); b.log(`${by} played ${r.name}`); break; }
     case 'mute': needCh(); se.setSelf({ mute: p.on }, by); break;
     case 'deafen': needCh(); se.setSelf({ deaf: p.on }, by); break;
     case 'music': needCh(); b.log(`${by}: ${await require('./musiccmd').control(se, p.do, p.value, by)}`); break;

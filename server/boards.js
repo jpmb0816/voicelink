@@ -89,10 +89,10 @@ function playEntrance(s, uid) {
   // Resolve after the delay so a trim during connection uses the current file.
   setTimeout(() => {
     if (!s.channelId || s.playing) return;
-    const r = q('SELECT s.name,s.file FROM entrances e JOIN sounds s ON s.id=e.sound_id WHERE e.bot_id=? AND e.guild_id=? AND e.user_id=?').get(s.bot.id, s.guildId, uid);
+    const r = q('SELECT s.id,s.name,s.file FROM entrances e JOIN sounds s ON s.id=e.sound_id WHERE e.bot_id=? AND e.guild_id=? AND e.user_id=?').get(s.bot.id, s.guildId, uid);
     if (!r) return;
     const m = (s.entT ||= new Map()), now = Date.now(); if (now - (m.get(uid) || 0) < 6e4) return; m.set(uid, now);
-    try { s.enqueue({ file: path.join(DATA, 'sounds', r.file), label: r.name, max: 10 }); } catch {}
+    try { s.enqueue({ file: path.join(DATA, 'sounds', r.file), soundKey: String(r.id), label: r.name, max: 10 }); } catch {}
   }, 1000);
 }
 
